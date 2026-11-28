@@ -43,7 +43,8 @@ test("banners: the scenarios ahead in order, and the story events' free SSRs", (
     assert.match(s.start, /^\d{4}-\d{2}-\d{2}$/);
     if (i) assert.ok(s.id === B.scenarios[i - 1].id + 1 && s.start > B.scenarios[i - 1].start, "one after another");
   });
-  // Grand Masters (GameTora's scenario 5) opens with JP's 2nd Anniversary on Global's calendar.
+  // Grand Masters (GameTora's scenario 5) opens with JP's 2nd Anniversary on Global's calendar
+  // (the anniversary's selectors open with Grand Masters' banner).
   const gm = B.scenarios.find((s) => s.id === 5), second = B.events.find((e) => e.name === "2nd Anniversary");
   assert.ok(gm && second && Math.abs(Date.parse(gm.start) - Date.parse(second.start)) <= 3 * 864e5);
   assert.ok(B.storyEvents.length >= 10);
@@ -77,4 +78,15 @@ test("banners ahead come from umacaratcalculator.com, with the pulls that come f
   const ids = new Set(B.support.map((b) => b.id));
   assert.ok(!B.trainee.some((b) => ids.has(b.id)), "a trainee and a support banner never share an id");
   for (const kind of ["trainee", "support"]) for (let i = 1; i < B[kind].length; i++) assert.ok(B[kind][i].start >= B[kind][i - 1].start, kind + " in date order");
+});
+
+test("banners: a scenario stays on the list once it has started, so the current one is still known", () => {
+  // Every scenario after Grand Concert, started or not: Grand Masters first, at its confirmed date.
+  const gm = B.scenarios[0];
+  assert.equal(gm.id, 5);
+  assert.ok(B.scenarios.every((s) => s.id >= 5));
+  // Each estimated scenario has its opening banner (the calculator's dates go with its banners).
+  B.scenarios.filter((s) => s.est && s.id <= 8).forEach((s) => {
+    assert.ok(B.support.some((b) => Math.abs(Date.parse(b.start) - Date.parse(s.start)) <= 3 * 864e5), "a banner opens scenario " + s.id);
+  });
 });

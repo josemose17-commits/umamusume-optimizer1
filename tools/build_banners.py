@@ -174,8 +174,10 @@ def main():
                               "est": bool(b.get("is_estimated", True)), "pick": sorted(pick, key=lambda x: -x[1])})
     # The calculator's banners in place of GameTora's forecast (GameTora's if it can't be reached).
     source = "GameTora (gametora.com): Global banners with their rates, and GameTora's forecast of Global's banners and releases"
+    calc = None
     try:
-        out = merge(out, from_calculator(calculator(), rarity, now))
+        calc = calculator()
+        out = merge(out, from_calculator(calc, rarity, now))
         source = ("GameTora (gametora.com): Global's announced banners with their rates, card releases, anniversaries and scenarios; "
                   "umacaratcalculator.com (Henry's resource spreadsheet): the banners ahead, their dates and free pulls")
     except Exception as e:  # noqa: BLE001 - any failure keeps GameTora's forecast
@@ -189,6 +191,15 @@ def main():
             jp_start.setdefault(day(b["start"]), []).append(b["id"])
     announced = {b["id"]: b for b in get("en/gacha/support-standard")}
     forecast = {b["id"]: b for b in timeline.get("future_support_banners", [])}
+    # The calculator's anniversaries: the day its selectors open (main_start_date), and whether
+    # that's predicted. Used once GameTora has the anniversary in neither its announced banners
+    # nor its forecast (GameTora drops a forecast banner shortly before it opens).
+    calc_anniv = {}
+    for a in (calc or {}).get("anniversary_event_data", []) or []:
+        m = re.match(r"^(\d+(?:\.5)?)(?:st|nd|rd|th) Anniversary$", a.get("name") or "")
+        d = a.get("main_start_date") or a.get("start_date")
+        if m and d:
+            calc_anniv["%g" % float(m.group(1))] = (d[:10], bool(a.get("is_predicted")))
     events = []
     for year in range(2022, 2040):
         for md, half in (("02-24", 0), ("08-24", 0.5)):
@@ -198,18 +209,54 @@ def main():
                 continue
             g = next((announced[i] for i in ids if i in announced), None)
             f = next((forecast[i] for i in ids if i in forecast), None)
-            if g and g.get("start"):
-                start, est = day(g["start"]), False
-            elif f:
-                start, est = day(f["display_start"]), bool(f.get("is_estimated", True))
-            else:
-                continue
             n = year - 2021 + half
             name = ("%g" % n) + ({1: "st", 2: "nd", 3: "rd"}.get(int(n), "th") if n == int(n) else "") + " Anniversary"
+            c = calc_anniv.get("%g" % n)
+            if g and g.get("start"):
+                start, est = day(g["start"]), False
+            elif c and not c[1]:
+                start, est = c
+            elif f:
+                start, est = day(f["display_start"]), bool(f.get("is_estimated", True))
+            elif c:
+                start, est = c
+            else:
+                continue
             events.append({"id": "anniv%g" % n, "kind": "anniversary", "name": name, "jp": jp, "start": start, "est": est})
     # The training scenarios ahead on Global and the story events' free SSRs (GameTora's forecast).
-    scenarios = [{"id": s["id"], "start": day(s["display_start"]), "est": bool(s.get("is_estimated", True))}
-                 for s in timeline.get("future_scenarios", [])]
+    # Every scenario after Grand Concert, started or not, so the current one stays on the list once
+    # it opens: GameTora's Global start once it has one, else the calculator's date (confirmed or
+    # predicted, in step with its banners, so each scenario finds its opening banner), else
+    # GameTora's forecast. The calculator names scenarios as Global does; matched to GameTora's ids by name.
+    def key(name):
+        return re.sub(r"[^a-z0-9]", "", (name or "").lower().replace("our ", ""))
+    calc_list = sorted([x for x in (calc or {}).get("scenario_data", []) or [] if x.get("start_date")],
+                       key=lambda x: x["start_date"])
+    forecast_sc = {s["id"]: (day(s["display_start"]), bool(s.get("is_estimated", True))) for s in timeline.get("future_scenarios", [])}
+    gt_sc = sorted(get("scenarios"), key=lambda x: x.get("start_ja") or 0)
+    gt_name = lambda x: key(x.get("name_en") or x.get("name"))
+    # GameTora's names are short ("Tracen-ken"), the calculator's Global's own ("Order Up! Tracen
+    # Ramen!"): the same scenario when one name holds the other, else by place in JP's order, which
+    # both lists follow.
+    def calc_for(i, x):
+        n = gt_name(x)
+        hit = next((c for c in calc_list if n and (n in key(c.get("name")) or key(c.get("name")) in n)), None)
+        if not hit and len(calc_list) == len(gt_sc):
+            hit = calc_list[i]
+        return (hit["start_date"][:10], bool(hit.get("is_predicted"))) if hit else None
+    concert = next((x.get("start_en") for x in gt_sc if gt_name(x) == "grandconcert"), None)
+    scenarios = []
+    for i, x in enumerate(gt_sc):
+        if concert is None or (x.get("start_en") and x["start_en"] <= concert):
+            continue
+        c, f = calc_for(i, x), forecast_sc.get(x["id"])
+        if x.get("start_en"):
+            pick = (day(x["start_en"]), False)
+        else:
+            pick = c or f
+        if pick:
+            scenarios.append({"id": x["id"], "start": pick[0], "est": pick[1]})
+    scenarios.sort(key=lambda s: s["start"])
     story = [{"id": e["id"], "start": day(e["display_start"]), "est": bool(e.get("is_estimated", True)), "cards": e["support_ids"]}
              for e in timeline.get("future_story_events", []) if e.get("support_ids")]
     predicted = get("en/foresight/predicted_releases")

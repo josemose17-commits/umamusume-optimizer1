@@ -168,12 +168,12 @@ test("the route: selector picks first and free, only 200 or 400 pulls, never bel
   const perSelector = new Map();
   plan.steps.forEach((s) => { const it = v.byKey.get(s.key); if (it.kind === "selector") perSelector.set(it.sel.id, (perSelector.get(it.sel.id) || 0) + 1); });
   assert.ok([...perSelector.values()].every((n) => n === 1), "one pick per selector");
-  // A pulled card goes into the decks it makes clearly stronger, in two cups or more.
+  // A pulled card goes into the decks it makes clearly stronger, in minCups cups or more.
   const pulled = plan.steps.find((s) => v.byKey.get(s.key).kind === "support");
   if (pulled) {
     const c = v.committed.get(pulled.key);
     const clear = c.notes.filter((x) => x.clear);
-    assert.ok(new Set(clear.map((x) => x.pair.cup.id)).size >= 2, "used in two cups or more");
+    assert.ok(new Set(clear.map((x) => x.pair.cup.id)).size >= v.minCups, "used in minCups cups or more");
     clear.forEach((x) => assert.ok(x.pct >= 0.1 - 1e-9));
     assert.ok(c.spark.length === pulled.pulls / 200);
   }
