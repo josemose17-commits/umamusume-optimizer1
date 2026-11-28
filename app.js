@@ -205,7 +205,27 @@
 
   function save() {
     try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) { /* ignore */ }
+    saveResults();
   }
+  // Each ace's results (results-store.js): CM & decks' best deck and skill comparison, Parents'
+  // Find Parent 1 and her parent's deck. Saved a moment after each save(), and as the page closes.
+  const RS = window.UmaResults || null;
+  let resultsTimer = null;
+  function saveResults() { if (!RS) return; clearTimeout(resultsTimer); resultsTimer = setTimeout(flushResults, 700); }
+  function flushResults() {
+    clearTimeout(resultsTimer); resultsTimer = null;
+    if (!RS || typeof deckJobs === "undefined") return;
+    deckJobs.forEach((j, key) => {
+      if (!j.optResult && !j.raceResult) return;
+      // The skill comparison's ctx holds the live race comparer and the whole skill catalog:
+      // only the run needs them, not its result.
+      RS.put("deck:" + key, { optResult: j.optResult || null, raceResult: j.raceResult ? Object.assign({}, j.raceResult, { ctx: undefined }) : null });
+    });
+    const cp = typeof cmTab !== "undefined" && cmTab;
+    if (cp && cp.results) cp.results().forEach(([k, r]) => RS.put("parents:" + k, r));
+  }
+  window.addEventListener("pagehide", () => flushResults());
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flushResults(); });
 
   const $ = (sel, el) => (el || document).querySelector(sel);
   const $$ = (sel, el) => Array.from((el || document).querySelectorAll(sel));
@@ -875,6 +895,7 @@
         toggleMarkedGlobal(id);
         flash(D.card(id).n + (markedGlobal[id] ? " counts as on Global now" : " no longer counts as on Global"));
         [...deckJobs.values()].forEach((j) => { j.optResult = null; });
+        if (RS) RS.keys("deck:").forEach((k) => { const s = RS.get(k); if (s) RS.put(k, s.raceResult ? { optResult: null, raceResult: s.raceResult } : null); });
         fillLists();
         renderDbList();
         return;
@@ -1818,7 +1839,7 @@
       ${cmPlan().importHTML({ page: true })}
       <section class="panel" id="data-backup">
         <h3>Backup code</h3>
-        <p class="mini">Your support cards, their limit breaks, and the cards and outfits you don't use, as one code. Your veterans and My umas come back with an umaextractor import.</p>
+        <p class="mini">Your support cards, their limit breaks, and the cards and outfits you don't use, as one code. Your veterans and My umas come back with an umaextractor import. Each ace's results (Find my best deck, the skill comparison, Find Parent 1) are saved in this browser too (the latest 120). They aren't in the code, so on a new device you run them once.</p>
         <div class="row-wrap">
           <button type="button" class="btn ghost small" id="ownExport">Copy backup code</button>
           <label class="field grow"><span>Restore from a backup code</span><input id="ownImportCode" placeholder="UMA1:..." autocomplete="off"></label>
@@ -2354,9 +2375,25 @@
   const deckJobs = new Map();
   const deckJob = (host = "cm") => {
     const key = host === "parents" ? "parents|" + deckTrainee(host) : "cm|" + (W.current(state).key || "default");
-    if (!deckJobs.has(key)) deckJobs.set(key, {});
+    if (!deckJobs.has(key)) deckJobs.set(key, restoredJob(key));
     return deckJobs.get(key);
   };
+  // A deck's saved results (results-store.js), back after a reload: they keep the settings key
+  // they were found for, so a changed deck still says so.
+  function restoredJob(key) {
+    const s = RS && RS.get("deck:" + key);
+    return s ? { optResult: s.optResult || null, raceResult: s.raceResult || null } : {};
+  }
+  if (RS) RS.ready.then(() => {
+    let n = 0;
+    RS.keys("deck:").forEach((k) => {
+      const key = k.slice(5), j = deckJobs.get(key);
+      if (!j) return;
+      if (!j.optResult && !j.optRun && !j.raceResult && !j.raceRunning) { Object.assign(j, restoredJob(key)); n++; }
+    });
+    if (typeof cmTab !== "undefined" && cmTab && cmTab.restore) n += cmTab.restore();
+    if (n) { try { render(); } catch (e) { /* the next render shows them */ } }
+  });
   const workflowOptions = () => ({ cups: P.list.map(p => p.id), defaultCup: defaultPreset().id, trainee: id => D.trainee(+id), style: bestTraineeStyle });
   const syncWorkflow = () => W.sync(state, workflowOptions());
   const deckTrainee = (host) => host === "parents" ? (state.parents || {}).selfTrainee || null : host === "tiers" ? state.deck.trainee : (W.current(state).ace || {}).tid || null;
