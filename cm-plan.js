@@ -89,7 +89,7 @@
       const uniques = Object.keys(L).filter((id) => /^9\d+$/.test(id) && owners.has(id)).map((id) => ({ id, L: L[id], owners: owners.get(id) }));
       // gaps: the ace's shortfall per stat (CM & decks' prediction against her targets), or null;
       // stats: that predicted stat line, or null.
-      return { ace: { cid: c.ace.cid, tid: c.ace.tid, apt: c.ace.apt || (t ? t.apt : null) }, race: c.race, rel, relAll: c.rel || rel, raceL: L, offers: c.skillPlan && c.skillPlan.deckCoverage || c.offers || null, innate: t ? [].concat(t.is || [], t.as || []) : [], build: c.build, gaps: c.gaps || null, stats: c.stats || null, chars: [], mine: [], uniques, fam: {}, skillPlan:c.skillPlan || null };
+      return { ace: { cid: c.ace.cid, tid: c.ace.tid, apt: c.ace.apt || (t ? t.apt : null) }, race: c.race, rel, relAll: c.rel || rel, raceL: L, offers: c.skillPlan && c.skillPlan.deckCoverage || c.offers || null, innate: t ? [].concat(t.is || [], t.as || []) : [], build: c.build, gaps: c.gaps || null, stats: c.stats || null, prio: Array.isArray(c.prio) && c.prio.length === 5 ? c.prio.slice() : null, chars: [], mine: [], uniques, fam: {}, skillPlan:c.skillPlan || null };
     }
     const wantMemo = new WeakMap();
     const want = (x) => { if (!wantMemo.has(x)) wantMemo.set(x, fam.lookFor(x)); return wantMemo.get(x); };
@@ -111,22 +111,120 @@
       return rentMemo.get(k);
     }
 
+    // ---- Parent 2 first: the rental as the uma.moe search asks for her ----
+    // The blues to ask for, one per slot, to close the gaps `left` (points per stat): her stat
+    // priority's first gap filled first (to the nearest 5 points), then the next; then the fewest
+    // lengths short, stars asked and stats used. slots: [{ key, who, scale: "p" | "g" }]. At most
+    // 8★ in one stat across Parent 2 and her parents (3★ + 3★ + 2★): a 9★ line is rare on uma.moe.
+    // → { picks: [{ i, stars, key, who, add }], after }
+    const P2_SLOTS = [{ key: "p2", who: "Parent 2", scale: "p" }, { key: "p2a", who: "Parent 2's parent", scale: "g" }, { key: "p2b", who: "Parent 2's other parent", scale: "g" }];
+    function blueSplit(x, left, slots, order) {
+      const after = left.slice(), picks = [];
+      const stats = left.map((g, i) => [g, i]).filter(([g]) => g > 0).map(([, i]) => i);
+      if (!stats.length) return { picks, after };
+      const val = { p: [0, 0, F.blueStats(2, 100, 1), F.blueStats(3, 100, 1)], g: [0, 0, F.blueStats(2, 50, F.GRAND), F.blueStats(3, 50, F.GRAND)] };
+      const pp = x ? F.statPoints(x) : [1, 1, 1, 1, 1].map(() => 1 / F.STAT_PER_L);
+      const ord = order && order.length === 5 ? order : [0, 1, 2, 3, 4];
+      const opts = [null].concat(...stats.map((i) => [[i, 2], [i, 3]]));
+      const better = (a, b) => { for (let n = 0; n < a.length; n++) if (a[n] !== b[n]) return a[n] < b[n]; return false; };
+      const twin = slots.length >= 2 && slots[slots.length - 1].key === "p2b";
+      let best = null;
+      const pick = new Array(slots.length);
+      const walk = (k) => {
+        if (k === slots.length) {
+          const rest = left.slice(); let starsAsked = 0; const used = new Set();
+          pick.forEach((o, n) => { if (!o) return; rest[o[0]] -= val[slots[n].scale][o[1]]; starsAsked += o[1]; used.add(o[0]); });
+          // Her two parents are interchangeable: count each split once.
+          if (twin) {
+            const a = pick[slots.length - 2], b = pick[slots.length - 1];
+            if (a && b && (a[0] > b[0] || (a[0] === b[0] && a[1] > b[1]))) return;
+            if (!a && b) return;
+          }
+          const line = {}; pick.forEach((o, n) => { if (o && slots[n].key.startsWith("p2")) line[o[0]] = (line[o[0]] || 0) + o[1]; });
+          if (Object.values(line).some((v) => v > 8)) return;
+          const short = rest.reduce((n, v, i) => n + Math.max(0, v) * pp[i], 0);
+          const key = ord.map((i) => Math.round(Math.max(0, rest[i]) / 5)).concat([Math.round(short * 100), starsAsked, used.size]);
+          if (!best || better(key, best.key)) best = { key, pick: pick.slice() };
+          return;
+        }
+        opts.forEach((o) => { pick[k] = o; walk(k + 1); });
+      };
+      walk(0);
+      best.pick.forEach((o, n) => {
+        if (!o) return;
+        const add = val[slots[n].scale][o[1]];
+        picks.push({ i: o[0], stars: o[1], key: slots[n].key, who: `${slots[n].who} ${o[1]}★`, add });
+        after[o[0]] = Math.max(0, Math.round(after[o[0]] - add));
+      });
+      return { picks, after };
+    }
+    // What Parent 2 covers before your side is chosen (the rental goes first: uma.moe has
+    // thousands, your veterans are the few you have). Her line's blues: the split above on the
+    // ace's whole gaps (no gaps known: 3★ on her and 2★ on each parent in the build's key stat).
+    // Her pink: an aptitude of the ace's still below A, with the stars that lift it to A at the
+    // start (on her up to 3★, the rest on her parents). No whites or unique: a rental's are hit or
+    // miss, so they stay your side's to bring. The same as step 4's search asks for.
+    const coverMemo = new WeakMap();
+    function rentalCover(x) {
+      if (coverMemo.has(x)) return coverMemo.get(x);
+      const needs = want(x), blue = { p2: null, p2a: null, p2b: null }, pink = { p2: null, p2a: null, p2b: null };
+      let picks = [];
+      if (x.gaps && x.gaps.some((g) => g > 0)) picks = blueSplit(x, x.gaps.map((g) => Math.max(0, Math.round(g))), P2_SLOTS, x.prio).picks;
+      else if (needs.blue[0]) picks = [["p2", 3], ["p2a", 2], ["p2b", 2]].map(([key, stars]) => ({ i: needs.blue[0].i, stars, key }));
+      picks.forEach((q) => { blue[q.key] = [q.i, q.stars]; });
+      const low = needs.pink.find((q) => q.target === "A" && "GFEDCBAS".indexOf(q.grade) >= 0 && "GFEDCBAS".indexOf(q.grade) < "GFEDCBAS".indexOf("A"));
+      let lift = null;
+      if (low) {
+        const steps = "GFEDCBAS".indexOf("A") - "GFEDCBAS".indexOf(low.grade);
+        let n = 1;
+        while (F.startSteps(n) < steps && n < 9) n++;
+        lift = { i: low.i, label: low.label, grade: low.grade, stars: n };
+        let rest = n;
+        ["p2", "p2a", "p2b"].forEach((k) => { const st = Math.min(3, rest); if (st > 0) { pink[k] = [low.i, st]; rest -= st; } });
+      }
+      const out = { blue, pink, picks, lift };
+      coverMemo.set(x, out);
+      return out;
+    }
+    // The rental character standing in for Parent 2, with the sparks rentalCover expects of her
+    // and her parents (line: her parents' sparks; they have no character yet, so no affinity of
+    // their own: family.js fires them at half hers, as a grandparent's typically is).
+    function rentalMember(x, cid) {
+      const c = rentalCover(x), m = Object.assign(charMember(cid), { assumed: true });
+      if (c.blue.p2) m.blue = c.blue.p2.slice();
+      if (c.pink.p2) m.pink = c.pink.p2.slice();
+      m.line = ["p2a", "p2b"].map((k) => ({ blue: c.blue[k] ? c.blue[k].slice() : [0, 0], pink: c.pink[k] ? c.pink[k].slice() : [0, 0] })).filter((y) => y.blue[1] || y.pink[1]);
+      return m;
+    }
+
+    // The rentals you pasted, by what each brings the ace on her own (her and her parents'
+    // sparks, no Parent 1 yet): the best one goes first, and your veterans are ranked after her.
+    function bestRentals(x, rentals) {
+      return (rentals || []).filter((r) => r && r.parent && r.parent.cid && +r.parent.cid !== +x.ace.cid).map((r) => {
+        const f = { p1: null, g11: null, g12: null, p2: member(r.parent), g21: member(r.parents && r.parents[0]), g22: member(r.parents && r.parents[1]) };
+        const sc = fam.score(familyOf(f), x);
+        return { r, s: sc, value: sc.value };
+      }).filter((y) => !y.s.problems.length).sort((a, b) => b.value - a.value || b.s.total - a.s.total);
+    }
+
     // ---- Parent 1: your veterans ----
-    // v as Parent 1 with her two parents, the stand-in rental as Parent 2.
+    // v as Parent 1 with her two parents; Parent 2 the rental you picked, else the stand-in rental
+    // with what the search asks of her (rentalMember), so your veteran counts for what she adds.
     function vetFamily(x, v, rental) {
       const rent = rental ? null : rentalFor(x.ace.cid, v.cid);
       return {
         rent,
         f: { p1: member(v.self, v.tid), g11: member(v.parents[0]), g12: member(v.parents[1]),
-          p2: rental ? member(rental.parent) : rent ? charMember(rent.cid) : null, g21: rental ? member(rental.parents[0]) : null, g22: rental ? member(rental.parents[1]) : null },
+          p2: rental ? member(rental.parent) : rent ? rentalMember(x, rent.cid) : null, g21: rental ? member(rental.parents[0]) : null, g22: rental ? member(rental.parents[1]) : null },
       };
     }
     const ACE_TIE = 0.03;
     // Your veterans as Parent 1, best first; hidden: the ones left out, with why.
-    function rankVets(x, vets) {
+    // rental: a real rental ({ parent, parents }) in Parent 2's slot, else the stand-in.
+    function rankVets(x, vets, rental) {
       const hidden = [];
       const rows = (vets || []).filter((v) => { if (+v.cid === +x.ace.cid) { hidden.push({ v, why: "same character as the ace" }); return false; } return true; }).map((v) => {
-        const { f, rent } = vetFamily(x, v);
+        const { f, rent } = vetFamily(x, v, rental || null);
         const s = fam.score(familyOf(f), x);
         return { kind: "vet", v, rent, f, s, value: s.value };
       }).filter((r) => { if (r.s.problems.length) { hidden.push({ v: r.v, why: r.s.problems[0] }); return false; } return true; }).sort((a, b) => b.value - a.value || b.s.total - a.s.total);
@@ -347,7 +445,7 @@
         seen.add(t.cid);
         const projection=opts.plans && opts.plans[t.id], offers=projection?projection.offers:baseOffers, learning=projection && projection.learning;
         const base = freshMember(t), fit = fitsAll(t);
-        const rent = rentalFor(ace, t.cid), p2 = rent ? charMember(rent.cid) : null;
+        const rent = rentalFor(ace, t.cid), p2 = rent ? rentalMember(x, rent.cid) : null;
         const rentalMode = opts.parentMode !== "veterans", pick = (opts.picks || {})[t.id] || {};
         const selectedVet = pick.veteran != null ? pick.veteran : opts.veteran;
         const selectedRental = opts.rental || (opts.rentals || []).find(r => r.friend === pick.rental);
@@ -558,7 +656,9 @@
       // An aptitude still below A that her known family doesn't already lift first (1–3★ of pink
       // anywhere in the family lifts it to A at the start, for sure), then your rule's S (her
       // distance; her surface in a sprint), which only a pink firing at an inspiration gives.
-      const fam = opts.pinkReach || (!opts.pinkFor && p1.s && p1.s.pink) || [];
+      // Your side's real pinks (not the stand-in rental's): once your Parent 1 already lifts an
+      // aptitude, the rental needs fewer stars for it, or none.
+      const fam = opts.pinkReach || (!opts.pinkFor && p1.s && (p1.s.pinkKnown || p1.s.pink)) || [];
       const lifted = (i) => { const q = fam.find((y) => y.i === i); return q ? q.p : 0; };
       // Parent 2 is a borrow for her other side: your side fixes her aptitudes (your Parent 1 line,
       // the grandparent you borrow to train her), so Parent 2's search asks for a pink only while
@@ -586,8 +686,11 @@
       const pink2 = sNeed ? Object.assign({}, sNeed, { min: 3, main: false }) : null;
       // The gap her known family (Parent 1 and her parents, with their real sparks) leaves: the
       // rental's blue goes to the biggest one still open.
-      const given = opts.given || (p1.s && p1.s.blueStats), remaining = x.gaps ? x.gaps.map((g, i) => Math.max(0, Math.round(g - ((given && given[i]) || 0)))) : null;
-      const left = remaining && remaining.some((v) => v > 0) ? remaining.indexOf(Math.max(...remaining)) : null;
+      // given: what your side's blues give (shown); Parent 2's own blue is the one step 1 counted
+      // on her (rentalCover, on the ace's whole gaps), the grandparent's the biggest gap left.
+      const given = opts.given || (p1.s && (p1.s.blueKnown || p1.s.blueStats)), remaining = x.gaps ? x.gaps.map((g, i) => Math.max(0, Math.round(g - ((given && given[i]) || 0)))) : null;
+      const cover = opts.own ? null : rentalCover(x);
+      const left = cover && cover.blue.p2 ? cover.blue.p2[0] : remaining && remaining.some((v) => v > 0) ? remaining.indexOf(Math.max(...remaining)) : null;
       const blueIndex = opts.blue != null && opts.blue !== "auto" && BLUE_IDS[+opts.blue] ? +opts.blue : left != null ? left : (needs.blue[0] || { i: 0 }).i;
       const blue = [{ i: blueIndex, label: F.STAT_LABELS[blueIndex] }];
       // Only whites out on Global today: no rental can carry the rest yet (uma.moe doesn't know them).
@@ -689,7 +792,7 @@
       return Object.assign(rows, { hidden });
     }
 
-    return { aceFirst, context, outlook, trainedParent, itSkills, familyCover, pinkFocus, rankVets, rankFresh, freshWins, racePlan, upTo, popular, rates, freshWhites, extraOf, baseline, ssLimit, missingWhites, umaMoe, rentalSearch, searchSummary, trainingRentalSearch, rankTrainingRentals, trainingFamily, trainingStart, atRaceCount, raceWins, saddlesOf, rankRentals, want, rentalFor, fam, inherited, trainee };
+    return { aceFirst, context, outlook, trainedParent, itSkills, familyCover, pinkFocus, rankVets, rankFresh, freshWins, blueSplit, rentalCover, bestRentals, P2_SLOTS, racePlan, upTo, popular, rates, freshWhites, extraOf, baseline, ssLimit, missingWhites, umaMoe, rentalSearch, searchSummary, trainingRentalSearch, rankTrainingRentals, trainingFamily, trainingStart, atRaceCount, raceWins, saddlesOf, rankRentals, want, rentalFor, fam, inherited, trainee };
   }
 
   const api = { kindSpark, create, MARGIN, FRESH_STARS, SS_SHARE, SPARK_P, STARS, LEARN_MAX, BASE_EXTRA, BASE_MIN, BLUE_IDS, PINK_IDS, UMA_MOE };
