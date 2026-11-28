@@ -222,7 +222,7 @@
       const total = A.total(L, wins), own = A.individual(L, wins);
       const keyStats = new Set(want.blue.map((b) => b.i));
       const out = { total: total.total, symbol: total.symbol, own, white: [], green: [], hints: 0, whiteL: 0, greenL: 0, start: [0, 0, 0, 0, 0], keyStart: 0, blueStats: [0, 0, 0, 0, 0], problems: problems(fam, x) };
-      const pinkSparks = {};
+      const pinkSparks = {}, assumedBlue = [0, 0, 0, 0, 0];
       SLOTS.forEach((k) => {
         const m = fam[k];
         if (!m || !m.cid) return;
@@ -244,11 +244,33 @@
           if (keyStats.has(m.blue[0])) out.keyStart += START_BLUE[m.blue[1] - 1];
           out.blueStats[m.blue[0]] += blueStats(m.blue[1], aff, scale);
         }
-        if (m.pink && m.pink[1]) (pinkSparks[m.pink[0]] = pinkSparks[m.pink[0]] || []).push({ stars: m.pink[1], aff, scale });
+        if (m.pink && m.pink[1]) (pinkSparks[m.pink[0]] = pinkSparks[m.pink[0]] || []).push({ stars: m.pink[1], aff, scale, assumed: !!m.assumed });
+        if (m.assumed && m.blue && m.blue[1]) assumedBlue[m.blue[0]] += blueStats(m.blue[1], aff, scale);
       });
+      // A stand-in rental's parents (m.line: the sparks the uma.moe search asks of them, no
+      // character yet): grandparents firing at half her affinity, a grandparent's typical share.
+      const p2 = fam.p2;
+      if (p2 && p2.assumed && p2.line && !(fam.g21 && fam.g21.cid) && !(fam.g22 && fam.g22.cid)) {
+        const aff = Math.round((own.p2 || 0) / 2), scale = GRAND;
+        p2.line.forEach((m) => {
+          if (m.blue && m.blue[1]) {
+            const v = blueStats(m.blue[1], aff, scale);
+            out.start[m.blue[0]] += START_BLUE[m.blue[1] - 1];
+            if (keyStats.has(m.blue[0])) out.keyStart += START_BLUE[m.blue[1] - 1];
+            out.blueStats[m.blue[0]] += v; assumedBlue[m.blue[0]] += v;
+          }
+          if (m.pink && m.pink[1]) (pinkSparks[m.pink[0]] = pinkSparks[m.pink[0]] || []).push({ stars: m.pink[1], aff, scale, assumed: true });
+        });
+      }
+      out.assumed = !!(p2 && p2.assumed);
+      // Your side's blues (and a real rental's): what the stand-in rental's don't count in.
+      out.blueKnown = out.blueStats.map((v, i) => v - assumedBlue[i]);
+      out.assumedBlue = assumedBlue;
       // Blue: the stats it adds where she's short (her gaps), else on the build's key stats.
       out.blueFill = want.gaps ? out.blueStats.reduce((n, v, i) => n + Math.min(v, want.gaps[i] || 0), 0) : out.blueStats.reduce((n, v, i) => n + (keyStats.has(i) ? v : 0), 0);
       out.pink = want.pink.map((n) => ({ i: n.i, label: n.label, grade: n.grade, target: n.target, p: pinkReach(n.grade, n.target, pinkSparks[n.i] || []), stars: (pinkSparks[n.i] || []).reduce((a, b) => a + b.stars, 0) }));
+      // The same from your side's (and a real rental's) pinks only, without the stand-in rental's.
+      out.pinkKnown = want.pink.map((n) => { const sp = (pinkSparks[n.i] || []).filter((y) => !y.assumed); return { i: n.i, label: n.label, grade: n.grade, target: n.target, p: pinkReach(n.grade, n.target, sp), stars: sp.reduce((a, b) => a + b.stars, 0) }; });
       // Per skill, the chance at least one family member's spark for it fires (white and green):
       // what the ace can count on getting a hint for.
       const by = new Map();
@@ -265,6 +287,14 @@
       out.blueL = want.gaps ? out.blueStats.reduce((n, v, i) => n + blueWorth(v, want.gaps[i] || 0, pp[i]), 0) : out.blueStats.reduce((n, v, i) => n + (keyStats.has(i) ? v * pp[i] : 0), 0);
       out.pink.forEach((p) => { p.L = aptL(x, p.i, p.grade, p.target); });
       out.value = out.whiteL + out.greenL + out.blueL + out.pink.reduce((n, p) => n + p.p * p.L, 0);
+      // The stand-in rental's share alone (her expected blues and pink, nothing from your side):
+      // value − rentalL is what your side adds on top of her.
+      if (out.assumed) {
+        const blueOnly = want.gaps ? assumedBlue.reduce((n, v, i) => n + blueWorth(v, want.gaps[i] || 0, pp[i]), 0) : assumedBlue.reduce((n, v, i) => n + (keyStats.has(i) ? v * pp[i] : 0), 0);
+        const pinkOnly = out.pink.reduce((n, p) => n + pinkReach(p.grade, p.target, (pinkSparks[p.i] || []).filter((y) => y.assumed)) * p.L, 0);
+        out.rentalBlueL = blueOnly; out.rentalPinkL = pinkOnly; out.rentalL = blueOnly + pinkOnly;
+        out.adds = out.value - out.rentalL;
+      } else { out.rentalBlueL = 0; out.rentalPinkL = 0; out.rentalL = 0; out.adds = out.value; }
       return out;
     }
 

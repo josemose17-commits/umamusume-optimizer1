@@ -508,7 +508,11 @@ test("pink: an aptitude still below A comes first (start stars lift it for sure)
   const qSome = plan.rentalSearch(xC, plan.rankVets(xC, [some])[0]);
   assert.deepEqual(decode(qSome).p[0], [CP.PINK_IDS[0], 2, 9], "her family's 2★ counts: 2 more make 4★");
   assert.equal(decode(plan.rentalSearch(xC, plan.rankVets(xC, [some])[0], { pink: "0" })).p.length, 1, "picking one aptitude yourself asks for just that one");
-  assert.equal(plan.pinkFocus(x, p1.s).label, "Turf");
+  // Parent 2 goes first: step 1 counts her Turf pink (the search asks for it), so your side's
+  // focus is the S pink; without her share (your side's real pinks) Turf is still the gap.
+  assert.ok(p1.s.assumed && p1.s.pink.find(p => p.i === 0).p >= 0.9, "the stand-in rental lifts Turf B → A");
+  assert.equal(plan.pinkFocus(x, p1.s).target, "S");
+  assert.equal(plan.pinkFocus(x, { pink: p1.s.pinkKnown }).label, "Turf");
   // her family already brings Turf pink: it lifts her to A, so pink goes to the S rule
   const lifted = plan.rankVets(x, [vet(uniq[0], [], { parents: [] })].map(v => (v.self.pink = [0, 2], v)))[0];
   assert.ok(lifted.s.pink.find(p => p.i === 0).p >= 0.9);
@@ -623,4 +627,35 @@ test("a new parent's white spark chance follows the skill's kind until veterans 
   assert.equal(C.kindSpark(gold), 0.4);
   assert.equal(C.kindSpark(dbl), 0.25);
   assert.equal(C.kindSpark(white), 0.2);
+});
+
+test("Parent 2 first: your veteran counts for what she adds after the rental the search asks for", () => {
+  // Stamina −120 and Power −80, Stamina first in her priority: the rental's line goes to Stamina.
+  const x = plan.context({ ace: { cid: ace.cid, tid: ace.id }, race: { preset, style: "Senkou" }, rel, offers: null, build: E.BUILDS[preset.build], gaps: [0, 120, 80, 0, 0], prio: [1, 0, 2, 4, 3] });
+  const cover = plan.rentalCover(x);
+  assert.equal(cover.blue.p2[0], 1, "the rental's own blue: Stamina, her first gap");
+  const stam = vet(uniq[0], [], { blue: [1, 3] }), pow = vet(uniq[0], [], { blue: [2, 3] });
+  const ranked = plan.rankVets(x, [stam, pow]);
+  assert.equal(ranked[0].v.id, pow.id, "a 3★ Power veteran beats a 3★ Stamina one: the rental already brings Stamina");
+  ranked.forEach((r) => {
+    assert.ok(r.s.assumed && r.s.rentalL > 0 && r.s.adds < r.s.value);
+    assert.ok(Math.abs(r.s.blueKnown[r.v.self.blue[0]] - (r.s.blueStats[r.v.self.blue[0]] - r.s.assumedBlue[r.v.self.blue[0]])) < 1e-9);
+  });
+  // Step 4's search asks for the Stamina the ranking counted on her, whatever your veteran brings.
+  ranked.forEach((r) => assert.equal(plan.rentalSearch(x, r).blue[0].i, 1));
+  // A real rental in Parent 2's slot: nothing assumed.
+  const real = plan.rankVets(x, [pow])[0];
+  assert.ok(real.f.p2 && real.f.p2.assumed && real.f.p2.line.length > 0);
+});
+
+test("Parent 2 first with your pasted rentals: the best one on her own, then your veterans after her", () => {
+  const x = plan.context({ ace: { cid: ace.cid, tid: ace.id }, race: { preset, style: "Senkou" }, rel, offers: null, build: E.BUILDS[preset.build], gaps: [0, 120, 80, 0, 0], prio: [1, 0, 2, 4, 3] });
+  const r = (t, blue) => ({ friend: String(t.id), names: [t.n], parent: m(t, [], { blue }), parents: [m(uniq[9], [], { blue }), null] });
+  const weak = r(uniq[1], [1, 1]), strong = r(uniq[2], [1, 3]);
+  const best = plan.bestRentals(x, [weak, strong, r(ace, [1, 3])]);
+  assert.deepEqual(best.map((y) => y.r.friend), [String(uniq[2].id), String(uniq[1].id)], "the ace's own character is left out");
+  const stam = vet(uniq[0], [], { blue: [1, 3] }), pow = vet(uniq[0], [], { blue: [2, 3] });
+  const ranked = plan.rankVets(x, [stam, pow], best[0].r);
+  assert.equal(ranked[0].v.id, pow.id, "your rental brings Stamina: the Power veteran adds more");
+  ranked.forEach((y) => assert.ok(!y.s.assumed && +y.f.p2.cid === +uniq[2].cid && y.s.adds === y.s.value));
 });
