@@ -43,6 +43,15 @@
     let job = null;             // a search in progress: { stage, f }
     const views = new Map();    // each ace's deck as it stands, described: { sig, … }
     const found = new Map();    // each ace's parents, with the deck they were found for
+    // Saved Find Parent 1 results (results-store.js), per cup and ace: back after a reload.
+    const RS = root.UmaResults || null;
+    function restore() {
+      if (!RS) return 0;
+      let n = 0;
+      RS.keys("parents:").forEach((k) => { const key = k.slice(8); if (!found.has(key)) { const r = RS.get(k); if (r && r.x) { found.set(key, r); n++; } } });
+      return n;
+    }
+    restore();
     let editAce = null;         // the chip being edited, or the new ace's index
     const opened = {};          // boxes you opened or closed: kept across redraws
     const trainee = (id) => (id ? D.trainee(+id) : null);
@@ -184,7 +193,7 @@
           const final=ctx.skillPlan();r.jointConverged=!!final && JSON.stringify(final.parentValues)===JSON.stringify(r.x.skillPlan.parentValues);
         }
         const finalView=view(c,a)||v;
-        found.set(keyOf(c, a), Object.assign(r, { sig: finalView.sig, inputs: inputsKey(c) }));
+        found.set(keyOf(c, a), Object.assign(r, { sig: finalView.sig, inputs: inputsKey(c), at: new Date().toISOString() }));
         d.parentSummary = r.p1 ? { tid: r.useFresh ? r.p1.t.id : r.p1.v.tid, fresh: r.useFresh, total: r.p1.s.total } : null;
         ctx.save();
       });
@@ -737,7 +746,7 @@
       const stale = r && ((v && r.sig !== v.sig) || r.inputs !== inputsKey(c));
       const setup = `<div class="row-wrap"><label class="field"><span>Parent 1</span><select data-cmp-setup><option value="B"${prefs.setup === "B" ? " selected" : ""}>Train a new one: my veteran + a borrowed grandparent</option><option value="A"${prefs.setup === "A" ? " selected" : ""}>My veteran is Parent 1</option></select></label>
         ${prefs.setup === "B" ? `<label class="chip-toggle" title="Only suggest new parents with A or better in the ace's running style. Off: any of your umas, ranked by what she gives the ace."><input type="checkbox" data-cmp-stylematch${prefs.styleMatch ? " checked" : ""}> Only ${STYLE_NAME[styleOf(a)]}s (A or better)</label>` : ""}
-        <button type="button" class="btn" id="cmpParents"${job || !has ? " disabled" : ""}>${r ? "Find again" : "Find Parent 1"}</button>${!has ? `<span class="mini">Build her deck in <button type="button" class="linkish" data-goto-tab="cm">CM &amp; decks</button> first.</span>` : ""}${stale ? `<span class="mini warn">Something changed; find again.</span>` : ""}</div>`;
+        <button type="button" class="btn" id="cmpParents"${job || !has ? " disabled" : ""}>${r ? "Find again" : "Find Parent 1"}</button>${!has ? `<span class="mini">Build her deck in <button type="button" class="linkish" data-goto-tab="cm">CM &amp; decks</button> first.</span>` : ""}${stale ? `<span class="mini warn">Something changed; find again.</span>` : r && r.at ? `<span class="mini">Found ${esc(when(r.at))} · saved for this ace</span>` : ""}</div>`;
       if (!r) return setup;
       const pick = r.p1;
       if (!pick) return setup + `<p class="mini">${r.setup === "B" ? "No uma in My umas fits. Tick more in the Trainees tab." : "Import your veterans below."}</p>`;
@@ -782,6 +791,8 @@
       return setup + out;
     }
 
+    // "Nov 28, 14:05": when a saved result was found.
+    const when = (iso) => { const d = new Date(iso); return isNaN(d) ? String(iso).slice(0, 10) : d.toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }); };
     let lastVets = null;
     const rentalName = (r) => (r.names && r.names[0]) || ctx.charName(r.parent.cid);
     // What step 1 counted on Parent 2 before ranking your side (CP.rentalCover), in words.
@@ -1380,6 +1391,8 @@
     }
 
     return { teamParts, makerPaneHTML, renderParents, click, change, st, followDeck, refreshStatus: () => {}, importHTML,
+      // Saving and restoring each ace's Find Parent 1 result (results-store.js).
+      results: () => [...found.entries()], restore,
       // The uma.moe link builder and its settings list (General grandparents' borrow search).
       umaMoe: (q) => CP.umaMoe(q), searchSummary: (x) => CP.searchSummary(x, ctx.skillName) };
   }
