@@ -838,7 +838,8 @@
         },
       };
     }
-    // The best n reports for your aces (aces: [{ x, p1, rental, weight }]). A raise often only
+    // The best n reports for your aces (aces: [{ x, p1, rental, weight, gpOnly, only: Set of the
+    // veteran ids that may count for her (her best general grandparents), or none for all }]). A raise often only
     // pays once it's big enough to beat the family planned now (her pink 1★ → 3★, not → 2★), so
     // each step weighs every set of 1 up to the reports left on one veteran's sparks, and takes
     // the one that adds the most lengths per report over all the aces (weighted), each counted
@@ -866,7 +867,7 @@
             let gain = 0;
             const per = [];
             evals.forEach((e, i) => {
-              if (!e) return;
+              if (!e || (aces[i].only && !aces[i].only.has(v.id))) return;
               const o = e.value(v, self), y = o ? Math.max(0, o.y - cur[i]) : 0;
               if (y > 1e-9) { per.push({ i, gain: y, as: o.as }); gain += y * w[i]; }
             });
