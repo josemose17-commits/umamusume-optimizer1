@@ -647,6 +647,18 @@
     return caps;
   }
 
+  // The bottom of each stat's target range: the From you typed ("1100-1250" in the Stats table),
+  // a single typed target its own bottom, else the build's target less TARGET_BAND (stat-ranges.js's
+  // band where the race sim has no say). Never above the target.
+  const TARGET_BAND = 100;
+  function targetFromOf(state, target) {
+    const typed = state.targets || {}, from = state.targetsFrom || {}, out = {};
+    STATS.forEach((k) => {
+      const f = +typed[k] > 0 ? (+from[k] > 0 ? +from[k] : target[k]) : target[k] - TARGET_BAND;
+      out[k] = Math.max(0, Math.min(f, target[k]));
+    });
+    return out;
+  }
   // How far behind its target each stat is, relative to the others (1 = average). A stat
   // well short of its target counts for more, so the coach balances toward every target
   // instead of always taking the heaviest-weighted stat. Same idea as the optimizer's need.
@@ -739,12 +751,14 @@
     const calib = calibFactor(state);
     const target = Object.assign({}, build.target, state.targets || {});
     STATS.forEach((k) => { target[k] = Math.min(target[k], caps[k]); });
+    const targetFrom = targetFromOf(state, target);
     const ctx = {
       state, sc, calib, caps,
       w: sw,
-      // Your own targets (the Stats table) override the build's; none goes past the cap.
-      target,
-      need: needFactors(state.stats || {}, target, sw),
+      // Your own targets (the Stats table) override the build's; none goes past the cap. Each is
+      // a range: past its top (target) a stat counts less; under its bottom (targetFrom) more.
+      target, targetFrom,
+      need: needFactors(state.stats || {}, targetFrom, sw),
       stats: state.stats || {},
       E: clamp(Math.round(state.energy), 0, state.maxEnergy || 100),
       maxE: state.maxEnergy || 100,
@@ -3670,7 +3684,7 @@
   };
 
   const api = {
-    STATS, STAT_LABELS, MOODS, MOOD_MULT, BUILDS, RACES, FACILITY, HOOKS,
+    STATS, STAT_LABELS, MOODS, MOOD_MULT, BUILDS, RACES, FACILITY, HOOKS, TARGET_BAND, targetFromOf,
     turnInfo, phaseFor, eventsFor, traineeGoals, autoGoalTurns, isGoalTurn, akikawaCheck, tokenPlan, cardEvents, rankEventChoices, eventText, dateCard, dateText, dateScale, scaleDate, gradeGoal, gradePlan, gradePlanText, runCheck, calibSamples, relearnCalib, careerMaxEnergy, statWeights, buildPriority, racesAt, expectedFans, fanPlan, fanPlanText, GRADE_KEY, GRADE_LABEL, isCamp, campTurns, recommend, evaluate, advance, undo,
     estimateFail, estimateGain, calibFactor, typAt, forcedTurns, deckInfo, facLevelFor, scenarioBoost, relearnStrength,
     capsFor, sparkUncap, trainedGain, needFactors, focusCards, focusWeight, turnsToDebut, applyOpening, NEW_YEAR,

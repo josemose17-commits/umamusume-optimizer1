@@ -96,6 +96,13 @@ test("automatic stamina: the distance drain twice by default, 4 adds the style d
   assert.equal(r95.need, 25);
   assert.equal(r100.need, 1000);
   assert.equal(r100.goal, 1);
+  // Her stamina range: 95% of races and every race, whichever was asked for searched too.
+  const ramp = async ({ data }) => ({ results: { runData: { nspurt: data.uma.stamina >= 1100 ? 120 : data.uma.stamina >= 1000 ? 115 : 100 }, results: { requiredHp: [] } } });
+  const a = await RS.staminaTarget(p2, { strategy: "Nige", stamina: 1200 }, catalog, ramp, null, { debuffs: 0 });
+  const b = await RS.staminaTarget(p2, { strategy: "Nige", stamina: 1200 }, catalog, ramp, null, { debuffs: 0, goal: 1 });
+  assert.deepEqual([a.need, a.range], [1000, [1000, 1100]]);
+  assert.deepEqual([b.need, b.range], [1100, [1000, 1100]]);
+  assert.deepEqual(r95.range, [25, null], "every race too far above the need: left open");
 });
 
 test("automatic stamina verifies 95% full spurt rather than using a high-stamina relative threshold", async () => {

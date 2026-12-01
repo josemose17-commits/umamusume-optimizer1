@@ -42,6 +42,7 @@
       sparks: k.sparks || {},
       // Your targets, stat priority and tier list settings carry over to the next career.
       targets: k.targets || {},
+      targetsFrom: k.targetsFrom || {},
       priority: k.priority,
       eu: k.eu,
       tier: k.tier,
@@ -561,7 +562,7 @@
       }
       const v = numOrNull(e.target.value);
       if (e.target.dataset.kind === "cap") { if (v) state.caps[s] = v; else delete state.caps[s]; }
-      else if (e.target.dataset.kind === "target") { state.targets = state.targets || {}; if (v) state.targets[s] = v; else delete state.targets[s]; }
+      else if (e.target.dataset.kind === "target") { setTargetRange(state, "targets", "targetsFrom", s, e.target.value); }
       else { if (v) state.stats[s] = v; else delete state.stats[s]; }
       commit();
     });
@@ -937,9 +938,7 @@
         return;
       }
       if (e.target.dataset.cmTarget != null) {
-        const tg = cm(deckHost(e.target)).targets;
-        const v = +e.target.value;
-        if (v > 0) tg[e.target.dataset.cmTarget] = v; else delete tg[e.target.dataset.cmTarget];
+        setTargetRange(cm(deckHost(e.target)), "targets", "targetsFrom", e.target.dataset.cmTarget, e.target.value);
         save();
         return;
       }
@@ -2095,9 +2094,9 @@
         <td><input type="number" inputmode="numeric" data-stat="${s}" data-kind="cur" min="0" max="2500" value="${state.stats[s] || ""}" placeholder="—" aria-label="Current ${E.STAT_LABELS[s]}"></td>
         <td><input type="text" inputmode="numeric" class="sparks" data-stat="${s}" data-kind="sparks" value="${esc(sparks[s] || "")}" placeholder="3 2" aria-label="${E.STAT_LABELS[s]} blue spark stars"></td>
         <td><input type="number" inputmode="numeric" data-stat="${s}" data-kind="cap" min="0" max="2500" value="${state.caps[s] || ""}" placeholder="${capNow[s]}" title="Base ${sc.caps[i]}${capNow[s] > sc.caps[i] ? " + " + (capNow[s] - sc.caps[i]) + " from sparks" : ""}" aria-label="${E.STAT_LABELS[s]} cap"></td>
-        <td><input type="number" inputmode="numeric" data-stat="${s}" data-kind="target" min="0" max="2500" value="${tg[s] || ""}" placeholder="${Math.min(build.target[s], state.caps[s] || capNow[s])}" aria-label="${E.STAT_LABELS[s]} target"></td></tr>`).join("")}</tbody>`;
+        <td><input type="text" autocomplete="off" spellcheck="false" maxlength="11" data-stat="${s}" data-kind="target" value="${esc(rangeText(state, "targets", "targetsFrom", s))}" placeholder="${SR.show([Math.max(0, Math.min(build.target[s], state.caps[s] || capNow[s]) - E.TARGET_BAND), Math.min(build.target[s], state.caps[s] || capNow[s])])}" aria-label="${E.STAT_LABELS[s]} target: one number or a range like 1100-1250"></td></tr>`).join("")}</tbody>`;
     $("#prioRow").innerHTML = prioHTML(build);
-    $("#statNote").textContent = "Cap is the game's limit for each stat in " + sc.name + ": training can't take it higher (blue sparks and some events raise it). Target is your goal for a " + build.label + " build: past it the coach values that stat less. A target above the cap counts as the cap. Stats over 1200 count half in races, so most targets stop near 1200.";
+    $("#statNote").textContent = "Cap is the game's limit for each stat in " + sc.name + ": training can't take it higher (blue sparks and some events raise it). Target is a range for a " + build.label + " build, From–To: under From the coach pushes that stat harder, past To it values it less. Type your own as 1100-1250, or one number (both ends). A target above the cap counts as the cap. Stats over 1200 count half in races, so most targets stop near 1200.";
   }
 
   // Stat priority: five boxes, most important first. Picking a stat for a rank moves it there
@@ -2233,7 +2232,7 @@
     const rep = {
       v: 1, coachBuild: R.VERSION, why: (why || "").trim(), scenario: sc.id, turn: state.turn, when: rec.turn.text, build: state.build,
       energy: state.energy + "/" + (state.maxEnergy || 100), mood: E.MOODS[state.mood], risk: state.risk,
-      stats: state.stats, targets: state.targets || {}, priority: state.priority, caps: state.caps, extras: state.extras, fans: state.fans,
+      stats: state.stats, targets: state.targets || {}, targetsFrom: state.targetsFrom || {}, priority: state.priority, caps: state.caps, extras: state.extras, fans: state.fans,
       badCondition: !!state.badCondition, practicePoor: !!state.practicePoor, conditions: state.conditions || {},
       learned: { boost: Math.round(E.scenarioBoost(state, sc) * 1000) / 1000, fcal: (state.fcal || []).map((x) => Math.round(x * 100) / 100), calib: (state.calib || []).map((x) => Math.round(x * 100) / 100) },
       gl: state.gl ? { focus: state.gl.focus, tokens: state.gl.tokens, songs: Object.keys(state.gl.songs || {}), lessons: state.gl.lessons, shop: state.gl.shop } : undefined,
@@ -2354,6 +2353,7 @@
   const P = window.UmaPresets;
   const SV = window.UmaSkillValues;
   const OPT = window.UmaOptimizer;
+  const SR = window.UmaStatRanges;
   const ASSET_V = ((document.currentScript && document.currentScript.src.match(/v=([\w-]+)/)) || [])[1] || "1";
   const STYLES = [["Nige", "Front"], ["Senkou", "Pace"], ["Sasi", "Late"], ["Oikomi", "End"]];
   const STYLE_LABEL = Object.assign(Object.fromEntries(STYLES), { Oonige: "Runaway" });
@@ -3065,7 +3065,7 @@
   // over: values to use instead of the saved ones (keepDeckResult compares with the result's races).
   function optKey(host = deckHost(), over, skillReady = true) {
     const c = Object.assign({}, cm(host), over || {});
-    return [contestShare(c.preset), c.goal + (c.general ? "+general" + JSON.stringify((state.cmp.training || {}).hints || null) : ""), c.globalSkills, scenFor(host).id + ":" + euScen(host), JSON.stringify(state.caps), JSON.stringify(state.sparks), JSON.stringify(pasted[c.preset] && pasted[c.preset][c.style] || null), c.statsW, c.goal !== "race" && c.reachSS, c.rankGoal, JSON.stringify([c.staminaDebuffs || null, c.staminaGoal || null]), JSON.stringify(c.staminaLink || null), JSON.stringify(c.raceSkills ? Object.assign({},c.raceSkills,{open:undefined}) : null), c.preset, c.style, euScen(), JSON.stringify(euOver()), deckTrainee(host), c.ownedOnly, c.borrow, c.useOwnScenarioCard !== false, c.makeupMode, careerScoreOf(c), JSON.stringify(host === "cm" && c.goal === "race" ? acePriority(c, presetById(c.preset)) : null), JSON.stringify(deckInherit(host)), c.skillW, c.locked.join("."), c.must.join("."), JSON.stringify(c.targets), c.independent, c.itRaces, c.itManual, c.helloProcRate, c.helloUnlockRate, c.eventSuccessRate, c.eventSongBoost, JSON.stringify(c.comp), ownedCode(), skillReady && typeof svCache[c.preset] === "object" ? 1 : 0].join("|");
+    return [contestShare(c.preset), c.goal + (c.general ? "+general" + JSON.stringify((state.cmp.training || {}).hints || null) : ""), c.globalSkills, scenFor(host).id + ":" + euScen(host), JSON.stringify(state.caps), JSON.stringify(state.sparks), JSON.stringify(pasted[c.preset] && pasted[c.preset][c.style] || null), c.statsW, c.goal !== "race" && c.reachSS, c.rankGoal, JSON.stringify([c.staminaDebuffs || null, c.staminaGoal || null]), JSON.stringify(c.staminaLink || null), JSON.stringify(c.raceSkills ? Object.assign({},c.raceSkills,{open:undefined}) : null), c.preset, c.style, euScen(), JSON.stringify(euOver()), deckTrainee(host), c.ownedOnly, c.borrow, c.useOwnScenarioCard !== false, c.makeupMode, careerScoreOf(c), JSON.stringify(host === "cm" && c.goal === "race" ? acePriority(c, presetById(c.preset)) : null), JSON.stringify(deckInherit(host)), c.skillW, c.locked.join("."), c.must.join("."), JSON.stringify(c.targets), JSON.stringify(c.targetsFrom || {}), c.independent, c.itRaces, c.itManual, c.helloProcRate, c.helloUnlockRate, c.eventSuccessRate, c.eventSongBoost, JSON.stringify(c.comp), ownedCode(), skillReady && typeof svCache[c.preset] === "object" ? 1 : 0].join("|");
   }
 
   function runOptimizer(host = deckHost()) {
@@ -3095,7 +3095,7 @@
       if (!est) {
         try {
           const sv = skillMap(p.id, c.style);
-          const ctx = OPT.buildCtx({ scenario: hsc, build: p.build, buildTarget: c.goal === "race" ? raceBuildTarget(p, stamina, c.style) : undefined, priority: host === "cm" && c.goal === "race" ? acePriority(c, p) : undefined, trainee: tid, caps: deckCaps(host, hsc), inherit: deckInherit(host), raceShare, runs: 16, goldsFirst: c.goal === "race" && goldsFirstFor(p.id, c.style), skills: sv.map, costs: sv.costs, helloProcRate: +c.helloProcRate, helloUnlockRate: +c.helloUnlockRate, eventSuccessRate: +c.eventSuccessRate, eventSongBoost: +c.eventSongBoost, must: c.must, independent: !!c.independent, skillBudget: c.goal === "race" });
+          const ctx = OPT.buildCtx({ scenario: hsc, build: p.build, buildTarget: c.goal === "race" ? rangeTargets(p, c, stamina, c.style).to : undefined, targetFrom: c.goal === "race" ? rangeTargets(p, c, stamina, c.style).from : cmTargetsFrom(c) || undefined, priority: host === "cm" && c.goal === "race" ? acePriority(c, p) : undefined, trainee: tid, caps: deckCaps(host, hsc), inherit: deckInherit(host), raceShare, runs: 16, goldsFirst: c.goal === "race" && goldsFirstFor(p.id, c.style), skills: sv.map, costs: sv.costs, helloProcRate: +c.helloProcRate, helloUnlockRate: +c.helloUnlockRate, eventSuccessRate: +c.eventSuccessRate, eventSongBoost: +c.eventSongBoost, must: c.must, independent: !!c.independent, skillBudget: c.goal === "race" });
           est = OPT.simulate(ctx, r.cards.map((x) => ({ card: D.card(x.id), lb: x.lb })));
         } catch (err) { est = null; }
       }
@@ -3107,7 +3107,7 @@
       if (deckTrainee(host) === tid) saved.forTrainee = tid;
       // The Parents tab's plan uses a deck you built in ③ (not the planner's quick build).
       if (host === "parents" && deckTrainee(host) === tid) saved.cardsFrom = "optimizer";
-      if (host === "cm" && deckTrainee(host) === tid && c.goal === "race" && est) { const g = raceGaps(result, saved); saved.predicted = { stats: g.stats, target: g.target, sp: est.sp }; }
+      if (host === "cm" && deckTrainee(host) === tid && c.goal === "race" && est) { const g = raceGaps(result, saved); saved.predicted = { stats: g.stats, target: g.target, from: g.from, sp: est.sp }; }
       save();
       j.wish = null;
       renderCM();
@@ -3149,7 +3149,7 @@
         const specPurchase = host === "cm" && c.goal === "race" ? deckSpecPurchase(p, c) : null;
         // The heals need a value to be tracked in the deck's offers: a token one where they have none.
         if (healNeeds) { opts.skills = Object.assign({}, opts.skills); Object.keys(healNeeds).forEach((id) => { if (!(opts.skills[id] > 0)) opts.skills[id] = 0.001; }); }
-        const sim = { healNeeds, healExtra, specPurchase, scenario: scenFor(host), build: p.build, buildTarget: c.goal === "race" ? raceBuildTarget(p, stamina, c.style) : undefined, priority: host === "cm" && c.goal === "race" ? acePriority(c, p) : undefined, raceValues: rv, goldsFirst: c.goal === "race" && goldsFirstFor(p.id, c.style), trainee: tid, target: tg, caps: deckCaps(host, scenFor(host)), inherit: deckInherit(host), raceShare, helloProcRate: +c.helloProcRate, helloUnlockRate: +c.helloUnlockRate, eventSuccessRate: +c.eventSuccessRate, eventSongBoost: +c.eventSongBoost, must: c.must, independent: !!c.independent };
+        const sim = { healNeeds, healExtra, specPurchase, scenario: scenFor(host), build: p.build, buildTarget: c.goal === "race" ? rangeTargets(p, c, stamina, c.style).to : undefined, targetFrom: c.goal === "race" ? rangeTargets(p, c, stamina, c.style).from : cmTargetsFrom(c) || undefined, priority: host === "cm" && c.goal === "race" ? acePriority(c, p) : undefined, raceValues: rv, goldsFirst: c.goal === "race" && goldsFirstFor(p.id, c.style), trainee: tid, target: tg, caps: deckCaps(host, scenFor(host)), inherit: deckInherit(host), raceShare, helloProcRate: +c.helloProcRate, helloUnlockRate: +c.helloUnlockRate, eventSuccessRate: +c.eventSuccessRate, eventSongBoost: +c.eventSongBoost, must: c.must, independent: !!c.independent };
         // Compare every deck makeup: Euophrys' pick in each makeup your cards can fill, the full
         // search for the best few, then the best makeup (optimizer.js makeupSweep).
         // Your guide's makeups: the scenario the cup trains in, her distance (or the guide's nearest),
@@ -3390,10 +3390,11 @@
     const comparison = c.raceSkills?.stats?.stamina > 0 || result.mode === "link"
       ? `<br>At ${result.at}: ${(result.atHits * 100 / result.samples).toFixed(1)}% full spurt (${result.atHits}/${result.samples}).` : "";
     const linked = result.mode === "link" && result.estimate ? ` Umalator's 95% HP estimate: ${result.estimate}.` : "";
-    return `<b>${result.need} stamina</b> · ${style} · ${pressure} · ${goalText} · from ${staminaStatsFrom(presetById(c.preset), c)} · full spurt in ${result.hits}/${result.samples} races at target${gap}${override}${capped}${comparison}${linked}`;
+    const rg = Array.isArray(result.range) ? result.range : null, other = rg ? (result.goal === 1 ? rg[0] && rg[0] < result.need ? ` · 95% of races: ${rg[0]}` : "" : rg[1] > result.need ? ` · every race: ${rg[1]}` : rg[1] == null ? " · every race: more than 400 above" : "") : "";
+    return `<b>${result.need} stamina</b> · ${style} · ${pressure} · ${goalText} · from ${staminaStatsFrom(presetById(c.preset), c)} · full spurt in ${result.hits}/${result.samples} races at target${other}${gap}${override}${capped}${comparison}${linked}`;
   }
 
-  const staminaPlaceholder = (p, result, style) => Math.min(raceBuildTarget(p, result, style).stamina, E.capsFor(state, (cupScen(p) || {}).sc || scenario()).stamina);
+  const staminaPlaceholder = (p, result, style) => SR.show(rangeTargets(p, {}, result, style).show.stamina);
   function showStamina(p, c, entry) {
     const node = deckElement("cm", "#cmStaminaEstimate");
     const field = deckElement("cm", '[data-cm-target="stamina"]');
@@ -3411,12 +3412,46 @@
   }
 
   // Your target stats for the optimizer (blank ones take the race build's), or null when none set.
+  // A target is a range: targets holds its top, targetsFrom its bottom when you typed one
+  // ("1100-1250"); a single number is both.
   function cmTargets(c) {
     const t = c.targets || {};
     const set = E.STATS.filter((s) => t[s] > 0);
     if (!set.length) return null;
     const out = {};
     set.forEach((s) => { out[s] = +t[s]; });
+    return out;
+  }
+  // The bottoms of your typed ranges (a single number its own bottom), or null when none set.
+  function cmTargetsFrom(c) {
+    const t = cmTargets(c);
+    if (!t) return null;
+    const f = c.targetsFrom || {}, out = {};
+    Object.keys(t).forEach((s) => { out[s] = +f[s] > 0 ? Math.min(+f[s], t[s]) : t[s]; });
+    return out;
+  }
+  // A target box's text into o[top] (the range's top) and o[bottom] (its bottom, when it's a range).
+  function setTargetRange(o, top, bottom, s, text) {
+    o[top] = o[top] || {}; o[bottom] = o[bottom] || {};
+    const r = SR.parse(text);
+    if (r) { o[top][s] = r.to; if (r.from < r.to) o[bottom][s] = r.from; else delete o[bottom][s]; }
+    else { delete o[top][s]; delete o[bottom][s]; }
+  }
+  // A target box's text: "from–to", or the single number.
+  const rangeText = (o, top, bottom, s) => (+(o[top] || {})[s] > 0 ? (+(o[bottom] || {})[s] > 0 && +o[bottom][s] < +o[top][s] ? o[bottom][s] + "–" + o[top][s] : String(o[top][s])) : "");
+  // Each stat's target range for this cup and style (stat-ranges.js): the race sim's From below
+  // the build's target (after the stamina check and the course thresholds), Stamina from the
+  // stamina check (95% of races to every race), and the ranges you typed in their place.
+  // → { to: { stat }, from: { stat }, show: { stat: [from, to] }, typed: { stat: true }, source }.
+  function rangeTargets(p, c, staminaResult, style) {
+    const C = window.UmaStatCurves, cup = C && C.cups && C.cups[p.id], v = cup && cup.styles && style ? (cup.styles[style] || cup.styles[dataStyle(style)]) : null;
+    const caps = E.capsFor(state, (cupScen(p) || {}).sc || scenario()), T = raceBuildTarget(p, staminaResult, style), sr = staminaResult && staminaResult.range;
+    const r = SR.ranges({ v, target: T, caps, stamina: sr && sr[0] > 0 ? { from: sr[0], to: sr[1] || sr[0] } : null });
+    const mine = cmTargets(c) || {}, mineFrom = cmTargetsFrom(c) || {}, out = { to: {}, from: {}, show: {}, typed: {}, source: r.source };
+    E.STATS.forEach((s) => {
+      const range = mine[s] > 0 ? [mineFrom[s], mine[s]] : r[s] || [T[s], T[s]];
+      out.typed[s] = mine[s] > 0; out.show[s] = range; out.from[s] = range[0]; out.to[s] = range[1];
+    });
     return out;
   }
 
@@ -3441,7 +3476,7 @@
     if (candidates.length < 2) { flash("No eligible alternative: the current slots may be locked."); return; }
     const p = presetById(r.preset), sv = skillMap(p.id, c.style);
     const stamina = host === "cm" && c.goal === "race" ? staminaEntry(p, c).result : null;
-    const sim = { scenario: scenFor(host), build: p.build, buildTarget: c.goal === "race" ? raceBuildTarget(p, stamina, c.style) : undefined, priority: host === "cm" && c.goal === "race" ? acePriority(c, p) : undefined, raceValues: c.goal === "race" ? raceValues(p, c.style, stamina) : null, goldsFirst: c.goal === "race" && goldsFirstFor(p.id, c.style), trainee: deckTrainee(host), target: cmTargets(c) || undefined, caps: deckCaps(host, scenFor(host)), inherit: deckInherit(host), skills: sv.map, costs: sv.costs, skillWeight: +c.skillW, must: c.must, helloProcRate: +c.helloProcRate, helloUnlockRate: +c.helloUnlockRate, eventSuccessRate: +c.eventSuccessRate, eventSongBoost: +c.eventSongBoost, independent: !!c.independent, raceShare: itShare(c) };
+    const sim = { scenario: scenFor(host), build: p.build, buildTarget: c.goal === "race" ? rangeTargets(p, c, stamina, c.style).to : undefined, targetFrom: c.goal === "race" ? rangeTargets(p, c, stamina, c.style).from : cmTargetsFrom(c) || undefined, priority: host === "cm" && c.goal === "race" ? acePriority(c, p) : undefined, raceValues: c.goal === "race" ? raceValues(p, c.style, stamina) : null, goldsFirst: c.goal === "race" && goldsFirstFor(p.id, c.style), trainee: deckTrainee(host), target: cmTargets(c) || undefined, caps: deckCaps(host, scenFor(host)), inherit: deckInherit(host), skills: sv.map, costs: sv.costs, skillWeight: +c.skillW, must: c.must, helloProcRate: +c.helloProcRate, helloUnlockRate: +c.helloUnlockRate, eventSuccessRate: +c.eventSuccessRate, eventSongBoost: +c.eventSongBoost, independent: !!c.independent, raceShare: itShare(c) };
     const job = OPT.sensitivity(sim, candidates);
     j.sensitivityJob = job; renderCM();
     const tick = () => {
@@ -3487,7 +3522,7 @@
       });
       const sv = skillMap(p.id, c.style);
       const stamina = host === "cm" && c.goal === "race" ? staminaEntry(p, c).result : null;
-      const sim = { scenario: scenFor(host), build: p.build, buildTarget: c.goal === "race" ? raceBuildTarget(p, stamina, c.style) : undefined, priority: host === "cm" && c.goal === "race" ? acePriority(c, p) : undefined, raceValues: c.goal === "race" ? raceValues(p, c.style, stamina) : null, goldsFirst: c.goal === "race" && goldsFirstFor(p.id, c.style), trainee: deckTrainee(host), target: cmTargets(c) || undefined, caps: deckCaps(host, scenFor(host)), inherit: deckInherit(host), skills: sv.map, costs: sv.costs, skillWeight: +c.skillW, must: c.must, helloProcRate: +c.helloProcRate, helloUnlockRate: +c.helloUnlockRate, eventSuccessRate: +c.eventSuccessRate, eventSongBoost: +c.eventSongBoost, independent: !!c.independent, raceShare: itShare(c) };
+      const sim = { scenario: scenFor(host), build: p.build, buildTarget: c.goal === "race" ? rangeTargets(p, c, stamina, c.style).to : undefined, targetFrom: c.goal === "race" ? rangeTargets(p, c, stamina, c.style).from : cmTargetsFrom(c) || undefined, priority: host === "cm" && c.goal === "race" ? acePriority(c, p) : undefined, raceValues: c.goal === "race" ? raceValues(p, c.style, stamina) : null, goldsFirst: c.goal === "race" && goldsFirstFor(p.id, c.style), trainee: deckTrainee(host), target: cmTargets(c) || undefined, caps: deckCaps(host, scenFor(host)), inherit: deckInherit(host), skills: sv.map, costs: sv.costs, skillWeight: +c.skillW, must: c.must, helloProcRate: +c.helloProcRate, helloUnlockRate: +c.helloUnlockRate, eventSuccessRate: +c.eventSuccessRate, eventSongBoost: +c.eventSongBoost, independent: !!c.independent, raceShare: itShare(c) };
       const token = {}; j.wishJob = token; j.wish = null; renderCM();
       const out = []; let at = 0;
       const tick = () => {
@@ -3600,16 +3635,19 @@
   // with inheritance in the careers, its expected stats come off the prediction here.
   function raceGaps(r, c) {
     const p = presetById(r.preset), sc = (cupScen(p) || {}).sc || scenario(), caps = r.inherit && r.inherit.uncap ? deckCaps("cm", sc) : E.capsFor(state, sc), mine = cmTargets(c || {}) || {};
-    const bt = p ? raceBuildTarget(p, r.stamina, r.style) : {};
+    const rg = p ? rangeTargets(p, c || {}, r.stamina, r.style) : null, bt = rg ? rg.to : {};
     // A target past the scenario's cap (with her blue sparks' uncaps) can't be reached by anyone:
-    // it's clipped to the cap and flagged.
+    // it's clipped to the cap and flagged. Each target is a range: its bottom (From) is what her
+    // gaps count from; between From and the target she's in range.
     const raw = E.STATS.map((s) => (r.fit ? r.fit.target[s] : mine[s] != null ? mine[s] : bt[s]));
+    const rawFrom = E.STATS.map((s, i) => Math.min(raw[i], r.fit && r.fit.targetFrom ? r.fit.targetFrom[s] : rg ? rg.from[s] : raw[i]));
     // A heal she gets in 60%+ of careers lowers her stamina need (the deck search scored with it):
     // the Stamina target shown, her gaps and Parents' blue plan use the lowered one too.
     const heal = r.fit && r.fit.after && r.fit.after.heal && r.fit.after.heal.cut > 0 ? r.fit.after.heal : null;
     const staminaBefore = heal ? Math.round(raw[1]) : null;
-    if (heal) raw[1] = Math.max(0, Math.round(raw[1] - heal.cut));
+    if (heal) { raw[1] = Math.max(0, Math.round(raw[1] - heal.cut)); rawFrom[1] = Math.max(0, Math.round(rawFrom[1] - heal.cut)); }
     const target = raw.map((t, i) => Math.min(caps[E.STATS[i]] != null ? caps[E.STATS[i]] : Infinity, t));
+    const from = rawFrom.map((t, i) => Math.min(target[i], Math.round(t)));
     const overCap = raw.map((t, i) => (t > target[i] ? { asked: Math.round(t), cap: target[i] } : null));
     const exp = r.inherit ? inheritExpected(r.inherit.inherit) : null;
     // Scaled to your runs in this scenario (Import & backup's check), when that's on.
@@ -3620,7 +3658,7 @@
     const finals = (r.est.finals || []).map((f) => f.stats);
     const pct = (xs, q) => { const a = xs.slice().sort((x, y) => x - y), at = (a.length - 1) * q, lo = Math.floor(at); return Math.round(a[lo] + (a[Math.ceil(at)] - a[lo]) * (at - lo)); };
     const best = finals.length > 3 ? E.STATS.map((_, i) => k(pct(finals.map((f) => f[i]), 0.85), i)) : null;
-    return { heal, staminaBefore, ratio, scenarioName: sc.name, target, stats, withInh: exp ? withInh : null, exp, best, overCap, caps: E.STATS.map((s) => caps[s]), short: stats.map((v, i) => Math.max(0, target[i] - v)), mine: E.STATS.map((s) => mine[s] != null) };
+    return { heal, staminaBefore, ratio, scenarioName: sc.name, target, from, stats, withInh: exp ? withInh : null, exp, best, overCap, caps: E.STATS.map((s) => caps[s]), short: stats.map((v, i) => Math.max(0, from[i] - v)), mine: E.STATS.map((s) => mine[s] != null) };
   }
   // Inheritance in CM & decks' careers: the family planned in Parents for this ace (its members'
   // blue sparks and own affinity), else the blue sparks typed in the coach (affinity unknown:
@@ -3838,6 +3876,7 @@
       if (state.tab === "cm" && cm("cm") === c) showStamina(p, c, stamina);
     });
     const bt = raceBuildTarget(p, stamina?.result, host === "cm" && c.goal === "race" ? c.style : null);
+    const auto = host === "cm" && c.goal === "race" ? rangeTargets(p, {}, stamina?.result, c.style) : null;
     const t = c.targets || {};
     const coach = state.targets && E.STATS.some((s) => state.targets[s] > 0);
     const parent = c.goal === "ace";
@@ -3852,7 +3891,8 @@
           <div class="row-wrap"><label class="field grow"><span>Compare with a Global Umalator stamina link</span><input id="cmStaminaLink" type="url" placeholder="Paste the Copy link URL" autocomplete="off"></label>
           <button type="button" class="btn ghost small" id="cmStaminaImport">Use link</button>${linked ? '<button type="button" class="btn ghost small" id="cmStaminaReset">Use the default debuff skills</button>' : ""}</div></details>` : ""}
       ${host === "cm" && c.goal === "race" ? thresholdText(p, c.style, raceBuildTarget(p, stamina?.result)) : ""}
-      <div class="tg-row">${E.STATS.map((s) => `<label class="field"><span>${E.STAT_LABELS[s]}</span><input type="number" inputmode="numeric" min="0" max="2500" step="50" data-cm-target="${s}" value="${t[s] > 0 ? t[s] : ""}" placeholder="${stamina && s === "stamina" ? staminaPlaceholder(p, stamina.result, c.style) : bt[s]}"></label>`).join("")}</div>
+      <div class="tg-row">${E.STATS.map((s) => `<label class="field"><span>${E.STAT_LABELS[s]}</span><input type="text" autocomplete="off" spellcheck="false" maxlength="11" data-cm-target="${s}" value="${esc(rangeText(c, "targets", "targetsFrom", s))}" placeholder="${auto ? SR.show(auto.show[s]) : bt[s]}" aria-label="${E.STAT_LABELS[s]} target: one number or a range like 1100-1250"></label>`).join("")}</div>
+      <p class="mini">${auto ? `<b>Ranges, From–To:</b> past To (the target) a stat counts less; under From it counts more, and her gaps count from it. ${auto.source === "curves" ? "From is where she'd give up half a length on this course against the target (the race sim's lengths per stat), so a stat worth a lot per point gets a tight range and one worth little a wide one." : "No race sim curves for this cup: From is 100 under the target."} Stamina: a full spurt in 95% of races to every race. Type your own as 1100-1250, or one number.` : "Each box takes one number or a range like 1100-1250 (From–To: under From the stat counts more, past To less)."}</p>
       ${coach || cmTargets(c) || parent ? `<div class="row-wrap">${parent ? '<button type="button" class="btn ghost small" id="cmTgSpark">Blue spark targets (1100 each)</button>' : ""}${coach ? '<button type="button" class="btn ghost small" id="cmTgCoach">Use the turn coach\'s targets</button>' : ""}${cmTargets(c) ? '<button type="button" class="btn ghost small" id="cmTgClear">Clear targets</button>' : ""}</div>` : ""}
       ${concertSettingsHTML(c)}
     </div>`;
@@ -4077,7 +4117,7 @@
       // These cards as an Ace-parent deck for that many extra races: { cards, offers }.
       deckWith: (p, style, tid, races, cards) => { const x = planSetup(p, style, tid, races); return { cards, offers: T.deckOffers(x.opts, cards), link: x.link }; },
       // A new ace's deck settings start from CM & decks'.
-      deckDefaults: () => { const c = state.cm || {}; return { comp: Object.assign({}, c.comp || {}), borrow: c.borrow !== false, skillW: c.skillW != null ? String(c.skillW) : "1", targets: Object.assign({}, c.targets || {}), rankGoal: c.rankGoal || "" }; },
+      deckDefaults: () => { const c = state.cm || {}; return { comp: Object.assign({}, c.comp || {}), borrow: c.borrow !== false, skillW: c.skillW != null ? String(c.skillW) : "1", targets: Object.assign({}, c.targets || {}), targetsFrom: Object.assign({}, c.targetsFrom || {}), rankGoal: c.rankGoal || "" }; },
       buildTarget: (p) => E.BUILDS[p.build].target,
       buildLabel: (p) => E.BUILDS[p.build].label,
       coachTargets: () => (state.targets && E.STATS.some((x) => state.targets[x] > 0) ? state.targets : null),
@@ -4663,10 +4703,10 @@
       const gapTable = `<div class="predicted">
       <b>Predicted stats and her gaps</b> <span class="mini">(average of ${r.est.runs || 16} simulated careers${g.ratio ? `, scaled to your ${esc(g.scenarioName)} runs (${E.STATS.map((s, i) => `${E.STAT_LABELS[s]} ×${g.ratio[i].toFixed(2)}`).join(", ")})` : ""}, ${g.withInh ? `with inheritance from ${esc(r.inherit.source)}` : "before inheritance: plan her family in Parents, or type her blue sparks in the coach, to count it"})</span>
       <div class="table-wrap"><table class="pred cm-gaps"><thead><tr><th></th>${E.STATS.map((s) => `<th>${E.STAT_LABELS[s]}</th>`).join("")}</tr></thead>
-        <tbody><tr><th>Target</th>${g.target.map((t, i) => `<td class="num">${t}${i === 1 && g.heal ? `<div class="mini" title="Lowered by ${esc(debuffOrSkillName(g.heal.id))}: she gets it in about ${Math.round(g.heal.p * 100)}% of careers">heal: was ${g.staminaBefore}</div>` : ""}${g.overCap[i] ? `<div class="mini warn" title="Asked ${g.overCap[i].asked}: past this scenario's cap, so no run reaches it">cap (asked ${g.overCap[i].asked})</div>` : g.mine[i] ? "" : '<div class="mini">build</div>'}</td>`).join("")}</tr>
+        <tbody><tr><th>Target</th>${g.target.map((t, i) => `<td class="num">${g.from[i] < t ? g.from[i] + "–" + t : t}${i === 1 && g.heal ? `<div class="mini" title="Lowered by ${esc(debuffOrSkillName(g.heal.id))}: she gets it in about ${Math.round(g.heal.p * 100)}% of careers">heal: was ${g.staminaBefore}</div>` : ""}${g.overCap[i] ? `<div class="mini warn" title="Asked ${g.overCap[i].asked}: past this scenario's cap, so no run reaches it">cap (asked ${g.overCap[i].asked})</div>` : g.mine[i] ? "" : '<div class="mini">build</div>'}</td>`).join("")}</tr>
         ${g.withInh ? `<tr><th>Predicted</th>${g.withInh.map((v) => `<td class="num"><b>${v}</b></td>`).join("")}</tr><tr><th>Before inheritance</th>${g.stats.map((v) => `<td class="num">${v}</td>`).join("")}</tr>` : `<tr><th>Predicted</th>${g.stats.map((v) => `<td class="num"><b>${v}</b></td>`).join("")}</tr>`}
         ${g.best ? `<tr><th title="Each stat's 85th percentile over the simulated careers: what a good run reaches">Best runs (85%)</th>${g.best.map((v) => `<td class="num">${v}</td>`).join("")}</tr>` : ""}
-        <tr><th>Short</th>${g.short.map((v, i) => `<td class="num ${v > 0 ? "short" : "over"}">${v > 0 ? "−" + v : "+" + (g.stats[i] - g.target[i])}</td>`).join("")}</tr></tbody></table></div>
+        <tr><th>Short</th>${g.short.map((v, i) => `<td class="num ${v > 0 ? "short" : "over"}">${v > 0 ? "−" + v : g.stats[i] < g.target[i] ? '<span class="mini">in range</span>' : "+" + (g.stats[i] - g.target[i])}</td>`).join("")}</tr></tbody></table></div>
       ${g.overCap.some(Boolean) ? `<p class="mini warn"><b>Past the cap:</b> ${g.overCap.map((o, i) => (o ? `${E.STAT_LABELS[E.STATS[i]]} ${o.asked} (this scenario's cap with her sparks: ${o.cap})` : "")).filter(Boolean).join(" · ")}. No run reaches those; the target is the cap.</p>` : ""}
       <p class="mini">Caps here: ${E.STATS.map((s, i) => `${E.STAT_LABELS[s]} ${g.caps[i]}`).join(" · ")} (the scenario's base caps plus her blue sparks; training past 1200 gives half). Predicted is the average career; <b>Best runs</b> is what about 1 run in 7 reaches or beats, stat by stat.</p>
       <p class="mini">${short.length ? `<b>Her gaps: ${short.join(" · ")}.</b> Parents turns them into the blue sparks to look for.` : "<b>No gaps:</b> every target is reached."} ${host === "cm" ? `<button type="button" class="linkish" data-goto-tab="parents" data-goto-section="gaps">Fill them in Parents →</button>` : ""}</p>`;
@@ -5110,7 +5150,7 @@
           const description=T.describeDeck(setup.opts,chosen.candidate.cards,setup.pool,setup.bp);
           Object.assign(r,description,{est:chosen.candidate.est});if(r.fit){r.fit.cards=description.cards;r.fit.after=chosen.candidate.est;r.fit.swaps=[];}
           c.cards=description.cards.map(x=>({id:x.id,lb:x.lb,borrowed:!!x.borrowed,locked:c.locked.includes(x.id)}));
-          const g=raceGaps(r,c);c.predicted={stats:g.stats,target:g.target,sp:r.est.sp};save();
+          const g=raceGaps(r,c);c.predicted={stats:g.stats,target:g.target,from:g.from,sp:r.est.sp};save();
         }
         if(refineDeck && j.optResult)j.optResult.skillSetCheck={decks:compared};
         j.raceResult=chosen;
@@ -5313,9 +5353,9 @@
       renderCM();
       return true;
     }
-    if (hit("#cmTgCoach")) { c.targets = Object.assign({}, state.targets); save(); renderCM(); return true; }
-    if (hit("#cmTgClear")) { c.targets = {}; save(); renderCM(); return true; }
-    if (hit("#cmTgSpark")) { c.targets = { speed: 1100, stamina: 1100, power: 1100, guts: 1100, wit: 1100 }; save(); renderCM(); return true; }
+    if (hit("#cmTgCoach")) { c.targets = Object.assign({}, state.targets); c.targetsFrom = Object.assign({}, state.targetsFrom || {}); save(); renderCM(); return true; }
+    if (hit("#cmTgClear")) { c.targets = {}; c.targetsFrom = {}; save(); renderCM(); return true; }
+    if (hit("#cmTgSpark")) { c.targets = { speed: 1100, stamina: 1100, power: 1100, guts: 1100, wit: 1100 }; c.targetsFrom = {}; save(); renderCM(); return true; }
     if (hit("#cmMustAdd")) {
       const id = skillIdByName(q("#cmMust").value, c);
       if (!id) { flash("Pick a skill from the list first. It lists the skills support cards can give."); return true; }

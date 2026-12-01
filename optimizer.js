@@ -98,6 +98,10 @@
     const target = Object.assign({}, b.target, opts.buildTarget || {}, opts.target || {});
     const caps = {};
     STATS.forEach((s, i) => { caps[s] = (opts.caps && opts.caps[s]) || sc.caps[i]; });
+    // The bottom of each stat's target range (stat-ranges.js; your typed From): under it a stat
+    // counts more, as under a single target before. Without one, the target itself.
+    const targetFrom = {};
+    STATS.forEach((s) => { const f = opts.targetFrom && +opts.targetFrom[s] > 0 ? +opts.targetFrom[s] : target[s]; targetFrom[s] = Math.min(f, target[s]); });
     const forced = E.forcedTurns({ goals: [] }, sc);
     const last = sc.finale && sc.finale.forced && sc.finale.turns.length ? Math.min.apply(null, sc.finale.turns) - 1 : Math.min(72, sc.totalTurns);
     const turns = [];
@@ -111,7 +115,7 @@
     const t = opts.trainee ? D.trainee(opts.trainee) : null;
     return {
       // The ace's stat priority (CM & decks), most important first, replaces the build's weights.
-      sc, w: Array.isArray(opts.priority) && opts.priority.length === 5 && E.statWeights ? E.statWeights({ priority: opts.priority }) : b.w, target, caps, turns, camp, boost, calendar,
+      sc, w: Array.isArray(opts.priority) && opts.priority.length === 5 && E.statWeights ? E.statWeights({ priority: opts.priority }) : b.w, target, targetFrom, caps, turns, camp, boost, calendar,
       growth: t ? t.g : [0, 0, 0, 0, 0],
       start: t && t.b ? t.b.slice(0, 5) : [100, 100, 100, 100, 100],
       // Her parents' blue sparks (inheritFrom): start stats, and per inspiration each spark's
@@ -240,23 +244,25 @@
   const FOCUS_LEAN = 1.25;
   function applyFocus(ctx, focus) {
     const avg = (o) => STATS.reduce((n, s) => n + o[s], 0) / STATS.length;
-    const w = avg(ctx.w), t = Math.round(avg(ctx.target));
-    ctx.w = {}; ctx.target = Object.assign({}, ctx.target);
-    STATS.forEach((s) => { ctx.w[s] = w; ctx.target[s] = t; });
+    const w = avg(ctx.w), t = Math.round(avg(ctx.target)), f = ctx.targetFrom ? Math.min(t, Math.round(avg(ctx.targetFrom))) : t;
+    ctx.w = {}; ctx.target = Object.assign({}, ctx.target); ctx.targetFrom = {};
+    STATS.forEach((s) => { ctx.w[s] = w; ctx.target[s] = t; ctx.targetFrom[s] = f; });
     const lean = focus === "stamina" ? "stamina" : focus === "sprint" ? "power" : null;
     if (lean) ctx.w[lean] = w * FOCUS_LEAN;
     return ctx;
   }
 
   // Marginal value of one point of a stat at x: the turn coach's pointValue, plus a "need"
-  // factor so a stat far below its target (stamina for a long race, say) counts for more.
+  // factor so a stat far below its target (stamina for a long race, say) counts for more. With
+  // a target range, the need counts up to its bottom (From), the full value up to its top.
   const NEED = 1.5;
   function pointValue(ctx, s, x) {
     if (x >= ctx.caps[s]) return 0;
     let k = ctx.w[s];
     if (x >= 1200) k *= 0.5;
+    const from = ctx.targetFrom ? Math.min(ctx.targetFrom[s], ctx.target[s]) : ctx.target[s];
     if (x >= ctx.target[s]) k *= 0.4;
-    else k *= 1 + NEED * (1 - x / ctx.target[s]);
+    else if (x < from) k *= 1 + NEED * (1 - x / from);
     return k;
   }
 
@@ -991,16 +997,19 @@
   // ---- Target stats: steer a deck toward your stat targets ----
   // How close a simulated stat line ends to the targets (each capped at the stat cap): every
   // point short costs 1, a big miss counts extra (400 short costs 720), and a miss in a stat
-  // the build leans on counts up to double (Speed most). Points past a target count 0.1 each,
-  // skill points 0.35 each.
+  // the build leans on counts up to double (Speed most). With a target range the miss is to its
+  // bottom (From), and each point between From and the top costs IN_BAND. Points past a target
+  // count 0.1 each, skill points 0.35 each.
+  const IN_BAND = 0.25;
   function targetFit(ctx, stats, sp) {
     let value = 0, short = 0;
     const top = Math.max.apply(null, STATS.map((s) => ctx.w[s]));
     STATS.forEach((s, i) => {
-      const t = Math.min(ctx.target[s], ctx.caps[s]);
-      const miss = Math.max(0, t - stats[i]);
+      const t = Math.min(ctx.target[s], ctx.caps[s]), f = Math.min(t, ctx.targetFrom ? ctx.targetFrom[s] : t);
+      const miss = Math.max(0, f - stats[i]);
       short += miss;
       value -= miss * (1 + miss / 500) * (1 + ctx.w[s] / top);
+      value -= IN_BAND * Math.max(0, t - Math.max(stats[i], f));
       value += 0.1 * Math.max(0, Math.min(stats[i], ctx.caps[s]) - t);
     });
     return { value: value + (ctx.skillBudget ? 0 : sp * SP_VALUE), short: Math.round(short) };
@@ -1071,7 +1080,8 @@
     const withHeal = (c, heal) => {
       if (!heal) return c;
       if (c.race && c.race.staminaTarget > 0) return Object.assign({}, c, { race: Object.assign({}, c.race, { staminaTarget: c.race.staminaTarget - heal.cut }) });
-      return Object.assign({}, c, { target: Object.assign({}, c.target, { stamina: Math.max(0, c.target.stamina - heal.cut) }) });
+      return Object.assign({}, c, { target: Object.assign({}, c.target, { stamina: Math.max(0, c.target.stamina - heal.cut) }),
+        targetFrom: c.targetFrom ? Object.assign({}, c.targetFrom, { stamina: Math.max(0, c.targetFrom.stamina - heal.cut) }) : c.targetFrom });
     };
     const evaluate = (deck, c) => {
       const s = simulate(c, deck.map((x) => ({ card: D.card(x.id), lb: x.lb })));
@@ -1221,7 +1231,7 @@
       const removed = start.filter(x => !winner.some(y => x.id === y.id && x.lb === y.lb && !!x.borrowed === !!y.borrowed));
       const added = winner.filter(x => !start.some(y => x.id === y.id && x.lb === y.lb && !!x.borrowed === !!y.borrowed));
       removed.forEach((x, i) => { if (added[i]) finalSwaps.push({out:x.id, in:added[i].id, inLb:added[i].lb}); });
-      return { cards: winner, startCards: start.map((x) => Object.assign({}, x)), swaps: finalSwaps, pivoted, careerScore: opts.careerScore || "mean", before, after, target: ctx.target, caps: ctx.caps,
+      return { cards: winner, startCards: start.map((x) => Object.assign({}, x)), swaps: finalSwaps, pivoted, careerScore: opts.careerScore || "mean", before, after, target: ctx.target, targetFrom: ctx.targetFrom, caps: ctx.caps,
         scoring: after.scoring, close,
         validation: { runs:16, candidates:finalists.size, heldOut: { runs: HELD_OUT_RUNS, decks: checked.length }, method:"rescore-all-tested, best few on held-out careers" } };
     }

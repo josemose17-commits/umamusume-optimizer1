@@ -137,10 +137,12 @@
       f.rental = prefsOf(f.rental);
       return f;
     }
-    // Her gaps from CM & decks' prediction: how far each stat ends short of its target, or null.
+    // Her gaps from CM & decks' prediction: how far each stat ends short of its target range's
+    // bottom (From; the target itself for a prediction saved before ranges), or null.
     function gapsOf(d) {
       const p = d && d.predicted;
-      return p && p.stats && p.target ? p.target.map((t, i) => Math.max(0, Math.round(t - p.stats[i]))) : null;
+      const from = p && Array.isArray(p.from) && p.from.length === 5 ? p.from : p && p.target;
+      return p && p.stats && from ? from.map((t, i) => Math.max(0, Math.round(t - p.stats[i]))) : null;
     }
     const inputsKey = (c) => { const a = current(c), d = a && deckOf(c, a), tid = d && d.fresh && d.fresh.plan && d.fresh.plan.tid; return JSON.stringify([ctx.veterans().at, ctx.veterans().list.length, [...ctx.myUmas()].sort(), ctx.family(), d && d.fresh, d && d.predicted, tid ? ctx.parentDeck(tid) : null, ctx.scenario().id]); };
 
@@ -578,11 +580,12 @@
       const guide = sparksGuideHTML(c, a, d, r);
       if (!pred) return `${guide}<p class="mini">CM &amp; decks hasn't predicted her deck yet — build it to see exact stat gaps and filter out white skills your deck already gives. <button type="button" class="btn small" data-goto-tab="cm">Build her deck in CM &amp; decks</button></p>`;
       const gaps = gapsOf(d), give = r && r.p1 && r.p1.s ? r.p1.s.blueKnown || r.p1.s.blueStats || null : null;
+      const fromOf = (i) => (Array.isArray(pred.from) && pred.from[i] != null ? pred.from[i] : pred.target[i]);
       const left = gaps.map((g, i) => Math.max(0, Math.round(g - (give ? give[i] || 0 : 0))));
       const plan = r && r.p1 ? bluePlan(Object.assign({}, r, { gaps })) : { picks: [], after: left, text: "", closed: !left.some(Boolean) }, after = plan.after;
       const rows = F.STAT_LABELS.map((l, i) => {
         const g = gaps[i], picks = plan.picks.filter((p) => p.i === i);
-        return `<tr${left[i] ? "" : ' class="cmp-cut"'}><td>${l}</td><td class="num">${pred.target[i]}</td><td class="num">${pred.stats[i]}</td><td class="num"><span class="gap-pill ${g ? (g > 50 ? "bad" : "warn") : "good"}">${g ? "−" + g : "+" + (pred.stats[i] - pred.target[i])}</span></td>${give ? `<td class="num">${give[i] >= 1 ? "+" + fmtN(give[i]) : "—"}</td>` : ""}<td>${picks.length ? picks.map((p) => `${esc(p.who)} ~+${fmtN(p.add)}`).join("<br>") : "—"}</td><td class="num ${after[i] > ROLL ? "short" : ""}">${after[i] > ROLL ? "−" + after[i] : after[i] ? `≈ ✓ <span class="mini">(−${after[i]})</span>` : g ? "✓" : "—"}</td></tr>`;
+        return `<tr${left[i] ? "" : ' class="cmp-cut"'}><td>${l}</td><td class="num">${fromOf(i) < pred.target[i] ? fromOf(i) + "–" + pred.target[i] : pred.target[i]}</td><td class="num">${pred.stats[i]}</td><td class="num"><span class="gap-pill ${g ? (g > 50 ? "bad" : "warn") : "good"}">${g ? "−" + g : pred.stats[i] < pred.target[i] ? "in range" : "+" + (pred.stats[i] - pred.target[i])}</span></td>${give ? `<td class="num">${give[i] >= 1 ? "+" + fmtN(give[i]) : "—"}</td>` : ""}<td>${picks.length ? picks.map((p) => `${esc(p.who)} ~+${fmtN(p.add)}`).join("<br>") : "—"}</td><td class="num ${after[i] > ROLL ? "short" : ""}">${after[i] > ROLL ? "−" + after[i] : after[i] ? `≈ ✓ <span class="mini">(−${after[i]})</span>` : g ? "✓" : "—"}</td></tr>`;
       }).join("");
       const who = r && r.p1 ? familyWho(r) : "";
       const bonus = ctx.courseBonus ? ctx.courseBonus(cup(c), styleOf(a), Object.fromEntries(F.STAT_LABELS.map((l, i) => [["speed", "stamina", "power", "guts", "wit"][i], pred.target[i]]))) : "";
