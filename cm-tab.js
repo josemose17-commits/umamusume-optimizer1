@@ -740,6 +740,22 @@
 
     const sparks = (m) => [m.blue && m.blue[1] ? `${F.STAT_LABELS[m.blue[0]]} ${m.blue[1]}★` : "", m.pink && m.pink[1] ? `${F.APT_LABELS[m.pink[0]]} ${m.pink[1]}★` : "", m.green ? `green ${m.green}★` : "", m.white && m.white.length ? plural(m.white.length, "white") : "", m.wins && m.wins.length ? `${m.wins.length} G1` : ""].filter(Boolean).join(" · ");
     const vetName = (v) => tName(trainee(v.tid)) || ctx.charName(v.cid);
+    // A white spark's family → its skill's name (the family's base white: the one with no
+    // prerequisite), so a reason never shows a bare family number.
+    let famIds = null;
+    function familyName(f) {
+      if (!famIds) {
+        famIds = {};
+        const meta = ctx.SB.DATA.skills;
+        Object.keys(meta).forEach((id) => { const k = String(meta[id][0]), had = famIds[k]; if (!had || (meta[had][2] && !meta[id][2])) famIds[k] = id; });
+      }
+      const id = famIds[String(f)] || f, n = ctx.skillName(id);
+      return n && !/^#/.test(n) ? n : "#" + f;
+    }
+    // A grade's reason as a short pill (the full sentence on hover).
+    const WHY_SHORT = [[/^no blue spark/, "No blue"], [/isn't short in/, "Blue not needed"], [/only 1★ blue/, "1★ blue"], [/no pink for an aptitude/, "No pink she needs"],
+      [/second gap/, "Blue: 2nd gap"], [/2★ blue, not 3★/, "2★ blue"], [/^1★ pink/, "1★ pink"], [/only 1 target white/, "1 target white"], [/no target whites/, "No target whites"]];
+    const whyPill = (t) => { const hit = WHY_SHORT.find(([re]) => re.test(t)); return `<span class="why-pill" title="${esc(t)}">${esc(hit ? hit[1] : t)}</span>`; };
     // Affinity once you borrow (the best characters for the open slots), and what's known now.
     const affText = (y) => `~${y.aff.total} ${y.aff.symbol}${y.aff.total >= MIN_AFFINITY ? "" : " · under " + MIN_AFFINITY}`;
 
@@ -1240,17 +1256,19 @@
         const order = { keep: 0, usable: 1, retrain: 2 }, label = { keep: "Keep", usable: "Usable", retrain: "Retrain" }, cls = { keep: "good", usable: "warn", retrain: "bad" };
         rows.sort((a, b) => order[a.g.mark] - order[b.g.mark] || vetName(a.v).localeCompare(vetName(b.v)));
         const n = (k) => rows.filter((x) => x.g.mark === k).length;
+        const UI = root.UmaUI, bar = UI && UI.filterHTML ? UI.filterHTML("vet-grade", [["keep", "Keep", n("keep")], ["usable", "Usable", n("usable")], ["retrain", "Retrain", n("retrain")]], { on: ["keep", "usable"], search: "Find a veteran" }) : "";
         exits = `<h4>Your veterans as her parent</h4>
           <p class="mini">Graded for this ace: <b>Keep</b> 3★ blue in her biggest gap (${esc(w.blue[0] ? w.blue[0].label : "–")}), 2★+ pink in ${w.pink.length ? w.pink.map((x) => esc(x.label)).join(" or ") : "no aptitude (none needed)"}, and 2+ of her top white targets; <b>Usable</b> 2★+ blue in a gap stat (${w.blue.map((b) => esc(b.label)).join(", ")}) and the right pink; <b>Retrain</b> otherwise. The family should also reach ${MIN_AFFINITY} affinity.</p>
           <p class="mini">${n("keep")} keep · ${n("usable")} usable · ${n("retrain")} retrain</p>
-          <div class="table-wrap"><table class="plan"><thead><tr><th>Veteran</th><th>Sparks</th><th>Grade</th><th>Why</th></tr></thead><tbody>${rows.map(({ v, g }) => `<tr><td>${esc(vetName(v))}</td><td class="mini">${esc(sparks(v.self) || "")}</td><td><span class="pill ${cls[g.mark]}">${label[g.mark]}</span></td><td class="mini">${g.why.length ? esc(g.why.join("; ")) : g.mark === "keep" ? `${g.whites.length} target white${g.whites.length === 1 ? "" : "s"}` : ""}</td></tr>`).join("")}</tbody></table></div>` + exits;
+          ${bar}<div class="table-wrap"><table class="plan"><thead><tr><th>Veteran</th><th>Sparks</th><th>Grade</th><th>Why</th></tr></thead><tbody>${rows.map(({ v, g }) => `<tr data-tag="${g.mark}" data-text="${esc(vetName(v))}"><td>${esc(vetName(v))}</td><td class="mini">${esc(sparks(v.self) || "")}</td><td><span class="pill ${cls[g.mark]}">${label[g.mark]}</span></td><td>${g.why.length ? g.why.map(whyPill).join("") : g.mark === "keep" ? `<span class="mini">${g.whites.length} target white${g.whites.length === 1 ? "" : "s"}</span>` : ""}</td></tr>`).join("")}</tbody></table></div>` + exits;
       }
       const GP = root.UmaGeneralParents;
-      const marks = VP.cleanout(vets, { family, aptName: apt, whiteName: (f) => ctx.skillName(f), general: GP ? (v, style) => GP.vetFit(v, style, family).score : null, generalStyles: ctx.parentStyles ? ctx.parentStyles() : null, styleName: (st) => GP ? GP.STYLE_LABEL[st] : st });
+      const marks = VP.cleanout(vets, { family, aptName: apt, whiteName: (f) => familyName(f), general: GP ? (v, style) => GP.vetFit(v, style, family).score : null, generalStyles: ctx.parentStyles ? ctx.parentStyles() : null, styleName: (st) => GP ? GP.STYLE_LABEL[st] : st });
       const keep = vets.filter((v) => marks.get(v.id).keep), go = vets.filter((v) => !marks.get(v.id).keep);
+      const cbar = root.UmaUI && root.UmaUI.filterHTML ? root.UmaUI.filterHTML("vet-cleanout", [["keep", "Keep", keep.length], ["transfer", "Safe to transfer", go.length]], { on: ["keep"], search: "Find a veteran" }) : "";
       return lab + exits + `<details data-cmp-open="cleanout"><summary class="mini">Veteran cleanout: ${keep.length} to keep, ${go.length} safe to transfer</summary>
         <p class="mini">Keeps the best blue + pink for each pink, your best of each character (her green), the only veteran with a 2★+ white, and your best general grandparent for each of your Medium &amp; Long team's styles (General grandparents). The rest are safe to transfer; the app removes nothing.</p>
-        <div class="table-wrap"><table class="plan"><thead><tr><th>Veteran</th><th>Sparks</th><th>Mark</th></tr></thead><tbody>${keep.concat(go).map((v) => { const m = marks.get(v.id); return `<tr${m.keep ? "" : ' class="cmp-cut"'}><td>${esc(vetName(v))}</td><td class="mini">${sparks(v.self)}</td><td>${m.keep ? "Keep <span class=\"mini\">· " + esc(m.why.join("; ")) + "</span>" : "Safe to transfer"}</td></tr>`; }).join("")}</tbody></table></div></details>`;
+        ${cbar}<div class="table-wrap"><table class="plan"><thead><tr><th>Veteran</th><th>Sparks</th><th>Mark</th></tr></thead><tbody>${keep.concat(go).map((v) => { const m = marks.get(v.id); return `<tr data-tag="${m.keep ? "keep" : "transfer"}" data-text="${esc(vetName(v))}"${m.keep ? "" : ' class="cmp-cut"'}><td>${esc(vetName(v))}</td><td class="mini">${sparks(v.self)}</td><td>${m.keep ? "Keep <span class=\"mini\">· " + esc(m.why.join("; ")) + "</span>" : "Safe to transfer"}</td></tr>`; }).join("")}</tbody></table></div></details>`;
     }
     // Two grandparent rules side by side (shown only): which one is right changes how much her
     // grandparents' whites count. Practice runs with a known family would settle it.

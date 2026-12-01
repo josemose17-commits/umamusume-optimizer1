@@ -244,8 +244,9 @@
           <h1>Uma Turn Coach</h1>
         </div>
         <div class="controls">
-          <label class="field top-field"><span>Scenario</span><select id="scenario" aria-label="Scenario"></select></label>
-          <label class="field top-field"><span>Build</span><select id="build" aria-label="Build"></select></label>
+          <span class="top-scope" title="The turn coach's career: these don't change your CM & decks or Parents plans (each cup has its own scenario and build)">Active career</span>
+          <label class="field top-field top-scenario"><span>Scenario</span><select id="scenario" aria-label="Active career scenario"></select></label>
+          <label class="field top-field top-build"><span>Build</span><select id="build" aria-label="Active career build"></select></label>
           <button type="button" class="btn ghost import-chip" id="importChip" title="Import &amp; backup">${UI ? UI.ICON.data : ""}<span class="import-chip-txt" id="importChipTxt">Import</span></button>
           <details class="settings" id="settings">
             <summary class="btn ghost" title="Settings">${UI ? UI.ICON.gear : ""}<span class="hide-sm">Settings</span></summary>
