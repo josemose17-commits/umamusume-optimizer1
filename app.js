@@ -201,7 +201,7 @@
   const COACH_KEY = "uma-coach-open-v1";
   // The shell (ui.js): the sidebar's pages. Import & backup joins My Data with its page.
   const UI = window.UmaUI || null;
-  const PAGES = ["coach", "plan", "log", "cm", "parents", "skillopt", "pulls", "guide", "all", "tiers", "cards", "trainees", "data"];
+  const PAGES = ["coach", "plan", "log", "cm", "parents", "skillopt", "pulls", "guide", "all", "tiers", "cards", "trainees", "data", "veterans"];
   function coachOpen() { try { return localStorage.getItem(COACH_KEY) !== "0"; } catch (e) { return true; } }
 
   function save() {
@@ -815,12 +815,12 @@
       if (subBtn) { setCmSub(subBtn.dataset.cmSub); return; }
       const stepBtn = e.target.closest("[data-step-go]");
       if (stepBtn) { if (stepBtn.getAttribute("aria-disabled") !== "true") showStep(stepBtn.dataset.stepGo); return; }
-      if (state.tab === "parents" && gp() && gp().click(e)) return;
+      if ((state.tab === "parents" || state.tab === "veterans") && gp() && gp().click(e)) return;
       if (state.tab === "parents" && parents() && parents().click(e)) return;
       if (state.tab === "pulls" && pulls() && pulls().click(e)) return;
       if (state.tab === "cm" && cmLogClick(e.target)) return;
       if (state.tab === "skillopt" && soClick(e)) return;
-      if ((deckTab() || state.tab === "data") && cmPlan() && cmPlan().click(e)) return;
+      if ((deckTab() || state.tab === "data" || state.tab === "veterans") && cmPlan() && cmPlan().click(e)) return;
       const nav = e.target.closest("[data-goto-tab]");
       if (nav) {
         const dest = nav.dataset.gotoTab === "cmplan" ? "cm" : nav.dataset.gotoTab;
@@ -915,12 +915,12 @@
       else { state.cm = state.cm || {}; state.cm.trainInBy = Object.assign({}, state.cm.trainInBy, { [state.cm.preset]: e.target.value }); }
       save(); renderTab();
     });
-    $("#tabBody").addEventListener("change", (e) => { if (state.tab === "parents" && gp() && gp().change(e)) e.stopImmediatePropagation(); });
+    $("#tabBody").addEventListener("change", (e) => { if ((state.tab === "parents" || state.tab === "veterans") && gp() && gp().change(e)) e.stopImmediatePropagation(); });
     $("#tabBody").addEventListener("change", (e) => { if (e.target.id === "predScale") { state.predScale = e.target.checked; save(); flash(state.predScale ? "CM & decks' predictions now scale to your runs" : "CM & decks' predictions are the simulator's again"); } });
     $("#tabBody").addEventListener("change", (e) => { if (state.tab === "parents" && parents()) parents().change(e); });
     $("#tabBody").addEventListener("change", (e) => { if (state.tab === "pulls" && pulls()) pulls().change(e); });
     $("#tabBody").addEventListener("change", (e) => { if (state.tab === "skillopt") soChange(e); });
-    $("#tabBody").addEventListener("change", (e) => { if ((deckTab() || state.tab === "data") && cmPlan()) cmPlan().change(e); });
+    $("#tabBody").addEventListener("change", (e) => { if ((deckTab() || state.tab === "data" || state.tab === "veterans") && cmPlan()) cmPlan().change(e); });
     $("#tabBody").addEventListener("toggle", (e) => { if (state.tab === "parents" && parents()) parents().onToggle(e); }, true);
     $("#tabBody").addEventListener("change", (e) => { if (e.target.dataset.eu != null || e.target.dataset.cmTarget != null) setTimeout(renderTab, 0); });
     $("#tabBody").addEventListener("input", (e) => {
@@ -1102,6 +1102,33 @@
   }
 
   // Two taps start over (the first arms it for 3 seconds). btn: the button pressed.
+  // Parents' last step: the turn coach starts a new career for this ace with her cup's scenario
+  // and build, her racing deck from CM & decks, her target ranges, and the blue sparks of the
+  // family members you already have (a borrowed or not-yet-trained member's are unknown).
+  // o: { cup, tid, style, cards: [{ id, lb, borrowed }], family: { slot: member } }.
+  function startAceCareer(o) {
+    const p = presetById(o.cup);
+    if (!p) return;
+    const sc = (cupScen(p) || {}).sc || scenario(), sparks = {};
+    Object.values(o.family || {}).forEach((m) => {
+      if (!m || m.standIn || m.assumed || m.fresh || !m.blue || !(m.blue[1] > 0)) return;
+      const k = E.STATS[m.blue[0]];
+      sparks[k] = ((sparks[k] ? sparks[k] + " " : "") + m.blue[1]).trim();
+    });
+    const c = cm("cm"), stamina = staminaCache && [...staminaCache.values()].find((x) => x.result && x.key && x.key.indexOf(JSON.stringify(p.id)) === 1);
+    const rg = rangeTargets(p, c && c.preset === p.id ? c : {}, stamina ? stamina.result : null, o.style), to = {}, from = {};
+    E.STATS.forEach((s) => { if (rg.to[s] > 0) { to[s] = rg.to[s]; if (rg.from[s] < rg.to[s]) from[s] = rg.from[s]; } });
+    state = freshState(Object.assign({}, state, { scenario: sc.id, build: p.build, sparks, targets: to, targetsFrom: from, deck: null }));
+    state.deck = blankDeck();
+    state.deck.trainee = o.tid;
+    (o.cards || []).slice(0, 6).forEach((x, i) => { state.deck.slots[i] = { id: x.id, lb: x.borrowed ? 4 : ownedLb(x.id) != null ? ownedLb(x.id) : x.lb != null ? x.lb : 4, bond: null }; });
+    state.tab = "coach";
+    commit(true);
+    renderTab();
+    const n = Object.keys(sparks).length;
+    flash(`New career for ${D.trainee(+o.tid) ? D.trainee(+o.tid).n : "your ace"}: ${sc.name}, ${E.BUILDS[p.build].label}, her deck${n ? ", her family's blue sparks" : ""} and target ranges are in.`);
+  }
+
   function newCareer(btn) {
     btn = btn || $("#newCareer");
     const label = btn.dataset.label || (btn.dataset.label = btn.textContent);
@@ -4092,6 +4119,7 @@
     cmTab = window.UmaCmTab.create({
       D, P, T, A: window.UmaAffinity, F: window.UmaFamily, PR, SB, SS: PR.SS,
       esc, flash, save, today: TODAY, state: () => state, saddles,
+      startCareer: (o) => startAceCareer(o),
       chars: () => [...new Set(D.DATA.trainees.filter((t) => D.onGlobal(t)).map((t) => t.cid))],
       cupLabel: (p) => presetLabel(p),
       owned: () => owned, ownedCode: () => ownedCode(), myUmas: () => myUmas(),
@@ -6238,6 +6266,11 @@
     if (state.tab === "cm" && HAS_DATA && cmPlan()) {
       syncWorkflow();
       renderDecks(body);
+      return;
+    }
+    if (state.tab === "veterans" && HAS_DATA && cmPlan()) {
+      syncWorkflow();
+      cmPlan().renderVeterans(body);
       return;
     }
     if (state.tab === "parents" && HAS_DATA && cmPlan()) {

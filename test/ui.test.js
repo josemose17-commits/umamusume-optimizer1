@@ -5,10 +5,10 @@ const UI = require("../ui.js");
 
 test("ui: the sidebar groups every page once, in the order you build an ace (your data, plan, train, reference)", () => {
   const ids = UI.NAV.flatMap(([, items]) => items.map(([id]) => id));
-  assert.deepStrictEqual(ids, ["data", "cards", "trainees", "cm", "parents", "skillopt", "pulls", "coach", "plan", "log", "guide", "all", "tiers"]);
+  assert.deepStrictEqual(ids, ["data", "veterans", "cards", "trainees", "cm", "parents", "skillopt", "pulls", "coach", "plan", "log", "guide", "all", "tiers"]);
   assert.deepStrictEqual(UI.NAV.map(([g]) => g), ["My Data", "Plan", "Train", "Reference"]);
   const myData = UI.NAV.find(([g]) => g === "My Data")[1].map(([id]) => id);
-  assert.deepStrictEqual(myData, ["data", "cards", "trainees"]);
+  assert.deepStrictEqual(myData, ["data", "veterans", "cards", "trainees"]);
   assert.strictEqual(UI.label("data"), "Import & backup");
   ids.forEach((id) => assert.ok(UI.ICON[id], "an icon for " + id));
 });

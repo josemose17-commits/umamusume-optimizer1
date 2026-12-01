@@ -1121,3 +1121,14 @@ tr.vt-off { display: none; }
 body:not(.career-page) .top-build, body:not(.career-page) .top-scope { display: none; }
 body:not(.scenario-page) .top-scenario { display: none; }
 @media (max-width: 700px) { .top-scope { display: none; } }
+
+/* Stepper: finished steps carry a ✓, upcoming ones read as clickable. */
+.step:not(.locked):not([aria-current="step"]) { color: var(--fg); }
+.step:not(.locked):not([aria-current="step"]) .step-l { opacity: .85; }
+.step.done .step-n { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 50%, transparent); color: var(--accent); }
+/* Slimmer page headers on the planning pages; a box inside a box loses its border. */
+.cmp > .panel:first-child { padding-block: 10px; gap: 6px; }
+.cmp > .panel:first-child h2 { margin: 0; }
+.panel .panel, .panel details.panel { border: 0; background: var(--surface-2); }
+.cmp-lab-note { margin: 0; }
+.cmp-start { margin-top: 6px; }

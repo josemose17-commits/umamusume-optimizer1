@@ -16,6 +16,7 @@
     all: svg('<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>'),
     tiers: svg('<path d="M5 20V10M12 20V4M19 20v-7"/>'),
     cards: svg('<rect x="7" y="3" width="12" height="16" rx="2"/><path d="M5 7v12a2 2 0 0 0 2 2h9"/>'),
+    veterans: svg('<circle cx="9" cy="8" r="3"/><circle cx="17" cy="9" r="2.5"/><path d="M3 20a6 6 0 0 1 12 0M14 20a4 4 0 0 1 7-2.6"/>'),
     trainees: svg('<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>'),
     data: svg('<ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6"/>'),
     menu: svg('<path d="M4 7h16M4 12h16M4 17h16"/>'),
@@ -28,7 +29,7 @@
   // The sidebar, by what you're doing: playing a career, planning ahead, reading, your own data.
   const NAV = [
     // In the order you build an ace: your data, the plan, then training her; reference last.
-    ["My Data", [["data", "Import & backup"], ["cards", "Support cards"], ["trainees", "Trainees"]]],
+    ["My Data", [["data", "Import & backup"], ["veterans", "Veterans"], ["cards", "Support cards"], ["trainees", "Trainees"]]],
     ["Plan", [["cm", "CM & decks"], ["parents", "Parents"], ["skillopt", "Skill optimizer"], ["pulls", "Pull planner"]]],
     ["Train", [["coach", "Turn-by-turn coach"], ["plan", "Turn plan"], ["log", "Career log"]]],
     ["Reference", [["guide", "Scenario guide"], ["all", "All scenarios"], ["tiers", "Tier list"]]],
