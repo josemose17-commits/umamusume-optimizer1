@@ -1163,22 +1163,27 @@
     }
     const labSpark = (v, kind) => kind === "blue" ? F.STAT_LABELS[v.self.blue[0]] + " blue" : kind === "pink" ? F.APT_LABELS[v.self.pink[0]] + " pink" : "green (her unique)";
     const aceLabel = (a) => `${tName(a.t)} · ${ctx.cupLabel(a.q)}`;
-    // Your best general veteran, any style or distance (general-parents.js): the most of uma.guide's
-    // general parent skills on her line; the reports go to her sparks, then the next one's.
+    // Your best general veteran for each running style (general-parents.js): the most of that
+    // style's uma.guide general parent skills on her line; each style's reports go to her sparks
+    // (her pink in the style first), then the next one's. Your Medium & Long team's styles first.
     function labGeneralHTML(c, vets) {
       const GP = root.UmaGeneralParents;
       if (!GP || !GP.generalReports) return "";
-      const meta = ctx.SB.DATA.skills, family = (id) => (meta[id] ? meta[id][0] : id);
-      const g = GP.generalReports(vets, labReports(c), family), top = g.ranked.filter((x) => x.whites > 0).slice(0, 5);
-      if (!top.length) return `<h4>Your best general veteran</h4><p class="mini cmp-lab-out">None of your veterans has a general parent skill (uma.guide's lists for any running style) yet.</p>`;
-      const n = (v) => (Math.round(v * 100) / 100).toFixed(2);
-      const whites = (x) => x.self.length + (x.line.length ? ` <span class="mini">+${x.line.length} on her parents</span>` : "");
-      const picks = g.picks.length ? `<div class="table-wrap"><table class="plan"><thead><tr><th>Report</th><th>Veteran</th><th>Raise</th></tr></thead><tbody>${g.picks.map((p, i) => `<tr><td class="num">${i + 1}</td><td>${esc(vetName(p.v))}<div class="mini">${esc(sparks(p.v.self) || "")}</div></td><td>${esc(labSpark(p.v, p.kind))} ${p.from}★ → ${p.to}★</td></tr>`).join("")}</tbody></table></div>`
-        : `<p class="mini cmp-lab-out">Her sparks are all at 3★ already.</p>`;
-      const left = g.picks.length && g.left > 0 ? `<p class="mini cmp-lab-out">${plural(g.left, "report")} left: your other veterans with general skills have every spark at 3★, or there are none.</p>` : "";
-      return `<h4>Your best general veteran: ${esc(vetName(top[0].v))}</h4>${picks}${left}
-        <details data-cmp-open="lab-general"${opened["lab-general"] ? " open" : ""}><summary class="mini">Your top general veterans (${top.length})</summary><div class="table-wrap"><table class="plan"><thead><tr><th>Veteran</th><th class="num">General whites</th><th class="num">Score</th><th>Sparks</th></tr></thead><tbody>${top.map((x) => `<tr><td>${esc(vetName(x.v))}</td><td class="num">${whites(x)}</td><td class="num">${n(x.whites)}</td><td class="mini">${esc(sparks(x.v.self) || "")}</td></tr>`).join("")}</tbody></table></div>
-        <p class="mini">Any running style, any distance: uma.guide's general parent skills of every style as one list (the first 4 of each style count most, then the long-term ones, then straights and corners), her white sparks on it by their stars, her parents' at half. Reports can't raise whites, so they go to the veteran with the best ones: her Stamina or Power blue first, then her pink, her green, another blue, each to 3★; then the next veteran's.</p></details>`;
+      const meta = ctx.SB.DATA.skills, family = (id) => (meta[id] ? meta[id][0] : id), n = labReports(c);
+      const team = new Set((ctx.parentStyles ? ctx.parentStyles() : []).map((st) => (st === "Oonige" ? "Nige" : st)));
+      const styles = ["Nige", "Senkou", "Sasi", "Oikomi"].sort((x, y) => (team.has(y) ? 1 : 0) - (team.has(x) ? 1 : 0));
+      const raise = (p) => `${esc(labSpark(p.v, p.kind))} ${p.from}★ → ${p.to}★`;
+      const rows = styles.map((st) => {
+        const g = GP.generalReports(vets, n, family, st), top = g.ranked.filter((x) => x.whites > 0);
+        const label = `${esc(GP.STYLE_LABEL[st])}${team.has(st) ? ' <span class="pill good">your team</span>' : ""}`;
+        if (!top.length) return `<tr><td>${label}</td><td colspan="3" class="mini">None of your veterans has this style's general skills yet.</td></tr>`;
+        const b = top[0], next = top[1];
+        const picks = g.picks.length ? g.picks.map((p, i) => `${i + 1}. ${p.v === b.v ? "" : esc(vetName(p.v)) + ": "}${raise(p)}`).join("<br>") : "her sparks are all at 3★";
+        return `<tr><td>${label}</td><td>${esc(vetName(b.v))}<div class="mini">${esc(sparks(b.v.self) || "")}${next ? ` · next: ${esc(vetName(next.v))}` : ""}</div></td><td class="num">${b.self.length}${b.line.length ? ` <span class="mini">+${b.line.length}</span>` : ""}</td><td class="mini">${picks}</td></tr>`;
+      }).join("");
+      return `<h4>Your best general veteran, by style</h4>
+        <div class="table-wrap"><table class="plan"><thead><tr><th>Style</th><th>Best general veteran</th><th class="num">General whites</th><th>Your ${plural(n, "report")}</th></tr></thead><tbody>${rows}</tbody></table></div>
+        <p class="mini">Each style on its own: uma.guide's general parent skills for that style (its first 4 count most, then the long-term ones, then straights and corners), her white sparks on them by their stars, her parents' at half (the +). Reports can't raise whites, so each style's go to its best veteran: her Stamina or Power blue first, then her pink in that style, her green, another blue, another pink, each to 3★; then the next veteran's. Each row spends all your reports: pick the style you'll breed for.</p>`;
     }
     function labHTML(c) {
       const vets = ctx.veterans().list;

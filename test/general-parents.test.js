@@ -187,3 +187,17 @@ test("Tachyon's lab, general: the veteran with the most general-skill whites get
   assert.deepEqual(more.picks.slice(3).map((p) => [p.v.id, p.kind]), [[1, "green"], [2, "pink"], [2, "pink"]], "once she's full, the next best veteran: her most useful spark to 3★ first");
   assert.ok(!more.picks.some((p) => p.v.id === 3), "a veteran with no general whites gets none");
 });
+
+test("Tachyon's lab, general by style: each style's own list picks its veteran, and her pink in the style counts first", () => {
+  const m = (white, blue, pink, green) => ({ white, blue, pink, green, wins: [] });
+  const front = G.list("Nige").filter((x) => x.tier === "short"), end = G.list("Oikomi").filter((x) => x.tier === "short");
+  const onlyFront = front.filter((x) => !G.list("Oikomi").some((y) => y.id === x.id)), onlyEnd = end.filter((x) => !G.list("Nige").some((y) => y.id === x.id));
+  assert.ok(onlyFront.length && onlyEnd.length);
+  const f = { id: 1, self: m(onlyFront.map((x) => [x.id, 3]), [0, 1], [6, 1], 2), parents: [] };
+  const e = { id: 2, self: m(onlyEnd.map((x) => [x.id, 3]), [0, 1], [5, 1], 2), parents: [] };
+  const rf = G.generalReports([e, f], 3, family, "Nige"), re = G.generalReports([e, f], 3, family, "Oikomi");
+  assert.equal(rf.ranked[0].v.id, 1, "Front Runner: her Front Runner skills");
+  assert.equal(re.ranked[0].v.id, 2, "End Closer: hers");
+  assert.deepEqual(rf.picks.map((p) => p.kind), ["pink", "pink", "green"], "her Front pink first, then green");
+  assert.deepEqual(re.picks.map((p) => p.kind), ["green", "blue", "blue"], "a Long pink counts less for an End Closer: green first");
+});
