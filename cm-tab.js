@@ -541,24 +541,29 @@
       const skipped = !planned ? `<p class="mini">Note: Pull planner treats ${esc(ctx.trackLabel ? ctx.trackLabel(p) : "this track")} as one meta uma, so parent planning is optional — you can still use the spark guide and steps below.</p>` : "";
       // The six steps as a stepper: one showing; the ones that need Parent 1 first are locked
       // until she's found (their reason on the chip). Every step is drawn, so links into one work.
-      const STEPS = [["gaps", "Her gaps & sparks", () => gapsHTML(c, a, d, r)], ["p1", "Make Parent 1", () => p1HTML(c, a, d, r) + prog],
-        ["training", "Train her", () => trainHTML(c, a, d, r), "Find Parent 1 first"], ["p2", "Parent 2", () => p2HTML(c, a, d, r), "Find Parent 1 first"],
-        ["check", "Her family", () => checkHTML(r), "Find Parent 1 first"], ["vets", "Your veterans", () => vetsHTML(r)]];
+      // The ace's pipeline, in order; your veterans' tools (Tachyon's lab, grades, cleanout, general
+      // grandparents) are their own page (Veterans, under My Data).
+      const STEPS = [["gaps", "Targets & gaps", () => gapsHTML(c, a, d, r)], ["p1", "Parent 1", () => rentalFirstNote() + p1HTML(c, a, d, r) + prog],
+        ["training", "Train Parent 1", () => trainHTML(c, a, d, r), "Find Parent 1 first"], ["p2", "Parent 2 (rental)", () => p2HTML(c, a, d, r), "Find Parent 1 first"],
+        ["check", "Final family", () => checkHTML(r) + startHTML(c, a, d, r), "Find Parent 1 first"]];
       const locked = (s) => !!(s[3] && !(r && r.p1));
+      // A step is done once what it makes exists: her prediction, Parent 1, Parent 1 trained,
+      // a real Parent 2, the family at the affinity minimum.
+      const fam0 = ctx.family() || {};
+      const done = { gaps: !!(d && d.predicted), p1: !!(r && r.p1), training: !!(r && r.trained), p2: !!(fam0.p2 && fam0.p2.cid && !fam0.p2.standIn), check: !!(r && r.p1 && r.p1.aff && r.p1.aff.total >= MIN_AFFINITY) };
       const LOCK = (root.UmaUI && root.UmaUI.ICON.lock) || "&#128274;";
       const saved = ctx.parentsStep && ctx.parentsStep(), on = STEPS.find((s) => s[0] === saved && !locked(s)) ? saved : "gaps";
-      const steps = a ? `<nav class="stepper" aria-label="Parent steps">${STEPS.map((s, i) => `<button type="button" class="step${locked(s) ? " locked" : ""}" data-step-go="${s[0]}" aria-current="${s[0] === on ? "step" : "false"}"${locked(s) ? ` aria-disabled="true" data-tip="${s[3]}" aria-label="${s[1]}: ${s[3].toLowerCase()}"` : ""}><span class="step-n">${i + 1}</span><span class="step-l">${s[1]}</span>${locked(s) ? `<span class="step-lock">${LOCK}</span>` : ""}</button>`).join("")}</nav>`
+      const steps = a ? `<nav class="stepper" aria-label="Parent steps">${STEPS.map((s, i) => `<button type="button" class="step${locked(s) ? " locked" : ""}${done[s[0]] ? " done" : ""}" data-step-go="${s[0]}" aria-current="${s[0] === on ? "step" : "false"}"${locked(s) ? ` aria-disabled="true" data-tip="${s[3]}" aria-label="${s[1]}: ${s[3].toLowerCase()}"` : done[s[0]] ? ` aria-label="${s[1]}: done"` : ""}><span class="step-n">${done[s[0]] ? "✓" : i + 1}</span><span class="step-l">${s[1]}</span>${locked(s) ? `<span class="step-lock">${LOCK}</span>` : ""}</button>`).join("")}</nav>`
         + STEPS.map((s, i) => `<section class="panel cmp-step" id="cm-${s[0]}" data-step-pane="${s[0]}"${s[0] === on ? "" : " hidden"}><h3>${i + 1} · ${s[1]}</h3>${locked(s) ? `<p class="mini">${s[3]}.</p>` : s[2]()}</section>`).join("") : "";
       body.innerHTML = `<div class="cm cmp">
         <section class="panel"><h2>Parents${a ? " for " + esc(tName(trainee(a.tid))) : ""}</h2>
           <p class="mini">${esc(p.name)} · ${a ? STYLE_LABEL[styleOf(a)] : "no ace yet"}. Fill her gaps with blue sparks, make Parent 1 with a borrowed grandparent, borrow Parent 2, reach ${MIN_AFFINITY}+ affinity.</p>
           <p class="mini">${r && r.x.skillPlan ? `White targets follow the ace's source-checked purchases · ${r.x.skillPlan.model}${r.jointPasses ? ` · ${r.jointPasses} planning passes` : ""}. ${r.jointConverged===false ? "Targets shifted in the final check; find them again to compare another pass." : ""}` : "Find parents checks the ace's skill sources, then plans the white hints her purchases need."}</p>
           ${skipped}
-          ${labOn() && a ? `<p class="mini cmp-lab-note"><b>${LAB.name}:</b> ${esc(labWhen())}. <button type="button" class="linkish" data-step-go="vets">Where your reports go</button></p>` : ""}
+          ${labOn() && a && !c.labNoteOff ? `<p class="mini cmp-lab-note"><b>${LAB.name}:</b> ${esc(labWhen())}. <button type="button" class="linkish" data-goto-tab="veterans">Where your reports go →</button> <button type="button" class="linkish" data-cmp-labnote-off aria-label="Hide this note">✕</button></p>` : ""}
           <div class="row-wrap cmp-chips" aria-label="Your team">${aces(c).filter((x) => trainee(x.tid)).map((x) => `<button type="button" class="chip${a && x.tid === a.tid ? " active" : ""}" data-cmp-sel="${x.tid}" aria-pressed="${!!a && x.tid === a.tid}">${esc(tName(trainee(x.tid)))}</button>`).join("")}<button type="button" class="linkish" data-goto-tab="cm">${a ? "Team and decks in CM & decks" : "Pick your team in CM & decks"} →</button></div>
         </section>
         ${steps}
-        ${ctx.generalHTML ? ctx.generalHTML() : ""}
         <details class="panel" id="cm-family" data-cmp-open="family-tools"${opened["family-tools"] ? " open" : ""}><summary><b>Family table</b> · enter and compare a family by hand</summary>${ctx.familyHTML()}</details>
         ${howHTML()}
       </div>`;
@@ -1145,6 +1150,35 @@
       return note + searchHTML("Parent 2 search", l, "ace", d.rental, tName(trainee(a.tid)) + ", with " + (p1 ? tName(p1) : "Parent 1") + " as Parent 1");
     }
 
+    // Step 2's reminder: Find Parent 1 ranks around your rental when she's already in the family
+    // table (Parent 2), so put her in first if you have one.
+    const rentalFirstNote = () => `<p class="mini cmp-lab-out">Already have a rental for Parent 2? Put her in the family table (below the steps) first: Find Parent 1 ranks around her. Without one it plans for what the uma.moe search will ask of her.</p>`;
+    // Step 5's way out: start the ace's career in the turn coach with this family.
+    function startHTML(c, a, d, r) {
+      if (!a || !r || !r.p1 || !ctx.startCareer) return "";
+      return `<div class="row-wrap cmp-start"><button type="button" class="btn" data-cmp-start>Start ${esc(tName(trainee(a.tid)))}'s career</button><span class="mini">Opens the turn coach with ${esc(cup(c).name)}'s scenario and build, her deck from CM &amp; decks, her target ranges and the blue sparks of the family members you have.</span></div>`;
+    }
+    // The Veterans page (My Data): Tachyon's lab, your veterans graded for the ace you picked,
+    // exit points, the cleanout and General grandparents.
+    function renderVeterans(body) {
+      const c = st();
+      aces(c);
+      ctx.sync();
+      const a = current(c), p = cup(c), r = a ? found.get(keyOf(c, a)) : null;
+      body.innerHTML = `<div class="cm cmp">
+        <section class="panel"><h2>Veterans</h2>
+          <p class="mini">${ctx.veterans().list.length} imported · graded for ${a ? esc(tName(trainee(a.tid))) + " · " + esc(p.name) : "no ace yet"}.</p>
+          <div class="row-wrap cmp-chips" aria-label="Your team">${aces(c).filter((x) => trainee(x.tid)).map((x) => `<button type="button" class="chip${a && x.tid === a.tid ? " active" : ""}" data-cmp-sel="${x.tid}" aria-pressed="${!!a && x.tid === a.tid}">${esc(tName(trainee(x.tid)))}</button>`).join("")}<button type="button" class="linkish" data-goto-tab="parents">Her parents →</button></div>
+        </section>
+        <section class="panel">${vetsHTML(r)}</section>
+        ${ctx.generalHTML ? ctx.generalHTML() : ""}
+      </div>`;
+      body.querySelectorAll("details[data-cmp-open]").forEach((el) => {
+        if (opened[el.dataset.cmpOpen] != null) el.open = opened[el.dataset.cmpOpen];
+        el.addEventListener("toggle", () => { if (el.isConnected) opened[el.dataset.cmpOpen] = el.open; });
+      });
+    }
+
     // ---------- Tachyon's lab ----------
     // Agnes Tachyon's factor research event (Global: "Agnes Tachyon's Sparks for Science"). Its
     // dates aren't in GameTora's or the calculator's data: these are Game8's December schedule.
@@ -1394,6 +1428,12 @@
       if ((el = t.closest("[data-cmp-edit]"))) { editAce = editAce === +el.dataset.cmpEdit ? null : +el.dataset.cmpEdit; ctx.rerender(); return true; }
       if ((el = t.closest("[data-cmp-ace-remove]"))) { aces(c).splice(+el.dataset.cmpAceRemove, 1); editAce = null; ctx.save(); ctx.rerender(); return true; }
       if ((el = t.closest("[data-cmp-sel]"))) { c.sel[c.cup] = +el.dataset.cmpSel; ctx.save(); ctx.rerender(); return true; }
+      if (t.closest("[data-cmp-labnote-off]")) { c.labNoteOff = true; ctx.save(); ctx.rerender(); return true; }
+      if (t.closest("[data-cmp-start]") && a) {
+        const r = found.get(keyOf(c, a)), d = deckOf(c, a);
+        if (r && r.p1 && ctx.startCareer) ctx.startCareer({ cup: c.cup, tid: a.tid, style: styleOf(a), cards: cardsNow(d), family: r.p1.f });
+        return true;
+      }
       if (t.closest("[data-cmp-key-save]")) { const k = document.querySelector("[data-cmp-key]"); if (k && k.value.trim()) { setKey(k.value.trim()); ctx.flash("Key saved in this browser."); } ctx.rerender(); return true; }
       if (t.closest("[data-cmp-key-forget]")) { setKey(""); ctx.rerender(); return true; }
       const lk = t.closest("[data-cmp-gp-lookup]");
@@ -1500,7 +1540,7 @@
       return false;
     }
 
-    return { teamParts, makerPaneHTML, renderParents, click, change, st, followDeck, refreshStatus: () => {}, importHTML,
+    return { teamParts, makerPaneHTML, renderParents, renderVeterans, click, change, st, followDeck, refreshStatus: () => {}, importHTML,
       // Saving and restoring each ace's Find Parent 1 result (results-store.js).
       results: () => [...found.entries()], restore,
       // The uma.moe link builder and its settings list (General grandparents' borrow search).
