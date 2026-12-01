@@ -1138,10 +1138,10 @@
     const labOn = () => ctx.today <= LAB.end && dayDiff(LAB.start, ctx.today) <= LAB.ahead;
     const labWhen = () => ctx.today < LAB.start ? `${LAB.full} runs Dec 20–29 (in ${plural(dayDiff(LAB.start, ctx.today), "day")})` : `${LAB.full} is on until Dec 29`;
     const labReports = (c) => { const n = c.labReports === "" || c.labReports == null ? LAB.reports : +c.labReports; return Number.isFinite(n) && n >= 0 && n <= 9 ? Math.round(n) : LAB.reports; };
-    // Every ace of the cups ahead with a Find Parent 1 result (saved ones too): her family as
-    // planned, and the aces of those cups' teams who have none yet.
+    // Every ace of the Champions Meetings ahead with a Find Parent 1 result (saved ones too): her
+    // family as planned, and the aces of those cups' teams who have none yet.
     function labAces(c) {
-      const ahead = new Map(cups().map((q) => [q.id, q])), list = [], missing = [];
+      const ahead = new Map(cups().filter((q) => q.kind === "cm").map((q) => [q.id, q])), list = [], missing = [];
       found.forEach((r, k) => {
         const [cupId, tid] = k.split("|"), q = ahead.get(cupId);
         if (!q || !r || !r.x || !r.p1 || !trainee(tid)) return;
@@ -1158,53 +1158,37 @@
       const key = JSON.stringify([ctx.veterans().at, vets.length, n, list.map((a) => a.key + ":" + (found.get(a.key).at || ""))]);
       if (labMemo && labMemo.key === key) return labMemo;
       const plan = list.length && vets.length ? CP.labPlan(list, vets, n) : { picks: [], top: [], counted: 0 };
-      labMemo = { key, n, list, missing, plan };
+      // Each ace on her own: all the reports spent on her family.
+      const each = list.map((a) => CP.labPlan([a], vets, n));
+      labMemo = { key, n, list, missing, plan, each };
       return labMemo;
     }
     const labSpark = (v, kind) => kind === "blue" ? F.STAT_LABELS[v.self.blue[0]] + " blue" : kind === "pink" ? F.APT_LABELS[v.self.pink[0]] + " pink" : "green (her unique)";
     const aceLabel = (a) => `${tName(a.t)} · ${ctx.cupLabel(a.q)}`;
-    // Your best general veteran for each running style (general-parents.js): the most of that
-    // style's uma.guide general parent skills on her line; each style's reports go to her sparks
-    // (her pink in the style first), then the next one's. Your Medium & Long team's styles first.
-    function labGeneralHTML(c, vets) {
-      const GP = root.UmaGeneralParents;
-      if (!GP || !GP.generalReports) return "";
-      const meta = ctx.SB.DATA.skills, family = (id) => (meta[id] ? meta[id][0] : id), n = labReports(c);
-      const team = new Set((ctx.parentStyles ? ctx.parentStyles() : []).map((st) => (st === "Oonige" ? "Nige" : st)));
-      const styles = ["Nige", "Senkou", "Sasi", "Oikomi"].sort((x, y) => (team.has(y) ? 1 : 0) - (team.has(x) ? 1 : 0));
-      const raise = (p) => `${esc(labSpark(p.v, p.kind))} ${p.from}★ → ${p.to}★`;
-      const rows = styles.map((st) => {
-        const g = GP.generalReports(vets, n, family, st), top = g.ranked.filter((x) => x.whites > 0);
-        const label = `${esc(GP.STYLE_LABEL[st])}${team.has(st) ? ' <span class="pill good">your team</span>' : ""}`;
-        if (!top.length) return `<tr><td>${label}</td><td colspan="3" class="mini">None of your veterans has this style's general skills yet.</td></tr>`;
-        const b = top[0], next = top[1];
-        const picks = g.picks.length ? g.picks.map((p, i) => `${i + 1}. ${p.v === b.v ? "" : esc(vetName(p.v)) + ": "}${raise(p)}`).join("<br>") : "her sparks are all at 3★";
-        return `<tr><td>${label}</td><td>${esc(vetName(b.v))}<div class="mini">${esc(sparks(b.v.self) || "")}${next ? ` · next: ${esc(vetName(next.v))}` : ""}</div></td><td class="num">${b.self.length}${b.line.length ? ` <span class="mini">+${b.line.length}</span>` : ""}</td><td class="mini">${picks}</td></tr>`;
-      }).join("");
-      return `<h4>Your best general veteran, by style</h4>
-        <div class="table-wrap"><table class="plan"><thead><tr><th>Style</th><th>Best general veteran</th><th class="num">General whites</th><th>Your ${plural(n, "report")}</th></tr></thead><tbody>${rows}</tbody></table></div>
-        <p class="mini">Each style on its own: uma.guide's general parent skills for that style (its first 4 count most, then the long-term ones, then straights and corners), her white sparks on them by their stars, her parents' at half (the +). Reports can't raise whites, so each style's go to its best veteran: her Stamina or Power blue first, then her pink in that style, her green, another blue, another pink, each to 3★; then the next veteran's. Each row spends all your reports: pick the style you'll breed for.</p>`;
-    }
     function labHTML(c) {
       const vets = ctx.veterans().list;
       const head = `<h4>${LAB.name}: where your reports go</h4>
         <p class="mini">${esc(labWhen())}. Each Factor Research Report adds 1★ to one of a veteran's own sparks: her <b>blue</b>, <b>pink</b> or <b>green</b>, up to 3★ (whites can't be raised; two reports can take one spark from 1★ to 3★). It changes her own sparks only: copies of her already in your other veterans' lines stay as they were. Reports you don't use are lost when it ends.</p>
         <div class="row-wrap"><label class="field"><span>Reports you have</span><input type="number" inputmode="numeric" min="0" max="9" step="1" id="cmpLabN" value="${labReports(c)}"></label><span class="mini">The event's gauge gives up to 3; add any you bought.</span></div>`;
       if (!vets.length) return head + `<p class="mini cmp-lab-out">Import your veterans first.</p>`;
-      const general = labGeneralHTML(c, vets), aceHead = `<h4>For your planned aces</h4>`;
       const L = labResult(c), fmtG = (g) => "+" + (Math.round(g * 100) / 100).toFixed(2) + " L";
-      if (!L.list.length) return head + general + aceHead + `<p class="mini cmp-lab-out">Run Find Parent 1 for your aces of the cups ahead: the reports are weighed against their families.${L.missing.length ? ` Your aces without one: ${L.missing.map((m) => esc(tName(m.t) + " · " + ctx.cupLabel(m.q))).join(", ")}.` : ""}</p>`;
+      if (!L.list.length) return head + `<p class="mini cmp-lab-out">Run Find Parent 1 for your aces of the coming CMs: the reports are weighed against their families.${L.missing.length ? ` Your aces without one: ${L.missing.map((m) => esc(tName(m.t) + " · " + ctx.cupLabel(m.q))).join(", ")}.` : ""}</p>`;
       const as = { p1: "as Parent 1", gp: "as the new parent's parent" };
       const helps = (row) => row.per.map((q) => `${esc(aceLabel(L.list[q.i]))} <span class="mini">${as[q.as]} ${fmtG(q.gain)}</span>`).join("<br>");
       const raise = (p) => Object.keys(p.add).map((k) => `${esc(labSpark(p.v, k))} ${p.from[k]}★ → ${p.to[k]}★`).join(" + ") + (p.size > 1 ? ` <span class="mini">(${p.size} reports)</span>` : "");
-      const reportNos = (i) => { const from = L.plan.picks.slice(0, i).reduce((n, p) => n + p.size, 0) + 1, to = from + L.plan.picks[i].size - 1; return from === to ? String(from) : from + "–" + to; };
+      const reportNos = (list, i) => { const from = list.slice(0, i).reduce((n, p) => n + p.size, 0) + 1, to = from + list[i].size - 1; return from === to ? String(from) : from + "–" + to; };
       const advice = "The guides' advice for spare reports: a distance pink to 3★, or the blue of a grandparent with great whites.";
-      const picks = L.plan.picks.length ? `<div class="table-wrap"><table class="plan"><thead><tr><th>Reports</th><th>Veteran</th><th>Raise</th><th class="num">Adds</th><th>For</th></tr></thead><tbody>${L.plan.picks.map((p, i) => `<tr><td class="num">${reportNos(i)}</td><td>${esc(vetName(p.v))}<div class="mini">${esc(sparks(p.v.self) || "")}</div></td><td>${raise(p)}</td><td class="num">${fmtG(p.gain)}</td><td class="mini">${helps(p)}</td></tr>`).join("")}</tbody></table></div>`
-        + (L.plan.left > 0 ? `<p class="mini cmp-lab-out">${plural(L.plan.left, "report")} left over: no other raise adds to these families. ${advice}</p>` : "")
-        : `<p class="mini cmp-lab-out">No raise changes these aces' best families. ${advice}</p>`;
-      const alt = L.plan.top.length > L.plan.picks.length ? `<details data-cmp-open="lab-top"${opened["lab-top"] ? " open" : ""}><summary class="mini">Other raises worth a report (${L.plan.top.length})</summary><div class="table-wrap"><table class="plan"><thead><tr><th>Veteran</th><th>Raise</th><th class="num">Adds</th><th>For</th></tr></thead><tbody>${L.plan.top.map((p) => `<tr><td>${esc(vetName(p.v))}</td><td>${raise(p)}</td><td class="num">${fmtG(p.gain)}</td><td class="mini">${helps(p)}</td></tr>`).join("")}</tbody></table></div><p class="mini">Each one on its own (one or a few reports on one veteran), against the families as planned now, best per report first.</p></details>` : "";
-      return head + general + aceHead + picks + alt
-        + `<p class="mini cmp-lab-out"><b>Counted:</b> ${L.list.map((a) => esc(aceLabel(a))).join(", ")}, each one's family as Find Parent 1 planned it (Parent 1, her parents, Parent 2). A report counts what it adds to an ace's best family, whether the raised veteran is her Parent 1 or the new Parent 1's parent; each ace counts the same.${L.missing.length ? ` Not counted yet (no Find Parent 1): ${L.missing.map((m) => esc(tName(m.t) + " · " + ctx.cupLabel(m.q))).join(", ")}.` : ""} After the event, import your veterans again so the site sees the new stars.</p>`;
+      const table = (plan, withFor) => `<div class="table-wrap"><table class="plan"><thead><tr><th>Reports</th><th>Veteran</th><th>Raise</th><th class="num">Adds</th>${withFor ? "<th>For</th>" : "<th>As</th>"}</tr></thead><tbody>${plan.picks.map((p, i) => `<tr><td class="num">${reportNos(plan.picks, i)}</td><td>${esc(vetName(p.v))}<div class="mini">${esc(sparks(p.v.self) || "")}</div></td><td>${raise(p)}</td><td class="num">${fmtG(p.gain)}</td><td class="mini">${withFor ? helps(p) : p.per.map((q) => as[q.as]).join(", ")}</td></tr>`).join("")}</tbody></table></div>`;
+      // Each ace of your coming CMs on her own: all your reports on her family.
+      const each = L.list.map((a, i) => {
+        const plan = L.each[i];
+        const body = plan.picks.length ? table(plan, false) + (plan.left > 0 ? `<p class="mini cmp-lab-out">${plural(plan.left, "report")} left over: no other raise adds to her family.</p>` : "")
+          : `<p class="mini cmp-lab-out">No raise changes her best family.</p>`;
+        return `<h4>${esc(tName(a.t))} <span class="mini">· ${esc(ctx.cupLabel(a.q))}</span></h4>${body}`;
+      }).join("");
+      const team = L.list.length > 1 ? `<details data-cmp-open="lab-team"${opened["lab-team"] ? " open" : ""}><summary class="mini">Spread over the whole team</summary>${L.plan.picks.length ? table(L.plan, true) : `<p class="mini">No raise changes these aces' best families.</p>`}<p class="mini">The reports that add the most over every ace together (each ace counts the same).</p></details>` : "";
+      return head + each + (L.list.length ? `<p class="mini cmp-lab-out">${advice}</p>` : "") + team
+        + `<p class="mini cmp-lab-out"><b>Your coming CMs:</b> each ace's family as Find Parent 1 planned it (Parent 1, her parents, Parent 2). A report counts what it adds to her best family, whether the raised veteran is her Parent 1 or the new Parent 1's parent; two or three reports on one veteran count together when one alone can't beat the plan.${L.missing.length ? ` Not in yet (no Find Parent 1): ${L.missing.map((m) => esc(tName(m.t) + " · " + ctx.cupLabel(m.q))).join(", ")}.` : ""} After the event, import your veterans again so the site sees the new stars.</p>`;
     }
 
     // ⑤ The ace's family affinity: the minimum, or what's missing.
