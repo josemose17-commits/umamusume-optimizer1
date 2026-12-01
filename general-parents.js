@@ -377,7 +377,51 @@
     return { html, click, change, version };
   }
 
+  // ---------- Your best general veteran (Tachyon's lab) ----------
+  // Any style, any distance: uma.guide's general parent skills of every style as one list (a
+  // skill on several lists keeps its highest tier), her whites on it (tier weight × stars / 3),
+  // her parents' at half. Reports can't raise whites, so they go to the veteran whose whites make
+  // her the best general grandparent: her blue, pink and green, the most useful first.
+  function generalList() {
+    const by = new Map(), rankOf = { short: 0, long: 1, corner: 2 };
+    ["Nige", "Senkou", "Sasi", "Oikomi"].forEach((st) => list(st).forEach((x) => { const had = by.get(x.id); if (!had || rankOf[x.tier] < rankOf[had.tier]) by.set(x.id, x); }));
+    return [...by.values()];
+  }
+  function generalWhites(v, family = (id) => id) {
+    const by = new Map(generalList().map((x) => [family(x.id), x]));
+    const whites = (m) => ((m && m.white) || []).map(([id, stars]) => { const x = by.get(family(String(id))); return x ? { id: x.id, stars, tier: x.tier } : null; }).filter(Boolean);
+    const self = whites(v.self), mine = new Set(self.map((w) => w.id)), line = [];
+    (v.parents || []).forEach((p) => whites(p).forEach((w) => { if (!mine.has(w.id) && !line.some((x) => x.id === w.id)) line.push(w); }));
+    const score = self.reduce((n, w) => n + WEIGHT[w.tier] * w.stars / 3, 0) + line.reduce((n, w) => n + WEIGHT[w.tier] * w.stars / 6, 0);
+    return { score, self, line };
+  }
+  // What one more ★ of each spark is worth on a general grandparent: Stamina and Power blues most
+  // (BLUE: a career trains them least), then any pink, her green, other blues.
+  const SPARK_W = { pink: 0.3, green: 0.2, blue: 0.15 };
+  const sparkW = (self, kind) => (kind === "blue" ? ((BLUE.find((b) => b.i === (self.blue || [])[0]) || {}).w || SPARK_W.blue) : SPARK_W[kind]);
+  const starsOf = (self, kind) => (kind === "green" ? +self.green || 0 : ((self[kind] || [])[1]) || 0);
+  // Your veterans best general first (whites, then her sparks), and n reports spent on them: on
+  // the best one's raisable sparks, most useful first, then the next one's.
+  // → { ranked: [{ v, score, whites, self, line }], picks: [{ v, kind, from, to }] }.
+  function generalReports(vets, n, family) {
+    const ranked = (vets || []).filter((v) => v && v.self).map((v) => {
+      const w = generalWhites(v, family), s = v.self;
+      const sparks = ["blue", "pink", "green"].reduce((t, k) => t + sparkW(s, k) * starsOf(s, k) / 3, 0);
+      return { v, whites: w.score, self: w.self, line: w.line, score: w.score + sparks };
+    }).sort((a, b) => b.whites - a.whites || b.score - a.score);
+    const picks = [];
+    let left = Math.max(0, Math.floor(n || 0));
+    for (const r of ranked) {
+      if (left <= 0 || !(r.whites > 0)) break;
+      const s = r.v.self, room = ["blue", "pink", "green"].filter((k) => starsOf(s, k) > 0 && starsOf(s, k) < 3)
+        .sort((a, b) => sparkW(s, b) - sparkW(s, a));
+      room.forEach((k) => { while (left > 0 && starsOf(s, k) + picks.filter((p) => p.v === r.v && p.kind === k).length < 3) { const from = starsOf(s, k) + picks.filter((p) => p.v === r.v && p.kind === k).length; picks.push({ v: r.v, kind: k, from, to: from + 1 }); left--; } });
+    }
+    return { ranked, picks, left };
+  }
+
   const api = { DATA, STYLES, STYLE_LABEL, STYLE_APT, WEIGHT, TIER_LABEL, BLUE, list, targets, shortList, altList, gradeOf, pinks, own, goalShares, racePlan, vetFit, rank, panel,
+    generalList, generalWhites, generalReports,
     lineage, parentHints, rankParentVets, rankParentRentals, borrowQuery, targetsAfter };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.UmaGeneralParents = api;
