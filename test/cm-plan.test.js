@@ -659,3 +659,63 @@ test("Parent 2 first with your pasted rentals: the best one on her own, then you
   assert.equal(ranked[0].v.id, pow.id, "your rental brings Stamina: the Power veteran adds more");
   ranked.forEach((y) => assert.ok(!y.s.assumed && +y.f.p2.cid === +uniq[2].cid && y.s.adds === y.s.value));
 });
+
+test("Tachyon's lab: a report raises one of a veteran's own blue, pink or green sparks by 1★, up to 3★", () => {
+  const v = vet(uniq[0], [[top[0], 2]], { blue: [1, 2] });
+  v.self.pink = [5, 3]; v.self.green = 0;
+  assert.ok(plan.labCan(v.self, "blue", {}) && !plan.labCan(v.self, "blue", { blue: 1 }), "2★ blue takes one report");
+  assert.ok(!plan.labCan(v.self, "pink", {}), "a 3★ pink can't go higher");
+  assert.ok(!plan.labCan(v.self, "green", {}), "no green spark, nothing to raise");
+  const up = plan.labSelf(v.self, { blue: 1 });
+  assert.deepEqual(up.blue, [1, 3]);
+  assert.deepEqual(v.self.blue, [1, 2], "her saved sparks are left as they are");
+  assert.deepEqual(up.white, v.self.white, "whites can't be raised");
+});
+
+test("Tachyon's lab: reports go where they add the most to your aces' best family, two on one spark allowed", () => {
+  const x = plan.context({ ace: { cid: ace.cid, tid: ace.id }, race: { preset, style: "Senkou" }, rel, offers: null, build: E.BUILDS[preset.build], gaps: [0, 250, 0, 0, 0] });
+  const best = vet(uniq[0], top.slice(0, 3).map((id) => [id, 3]), { blue: [1, 1], parents: [uniq[5], uniq[6]] });
+  const other = vet(uniq[1], [[top[4], 1]], { blue: [1, 1], parents: [uniq[7], uniq[8]] });
+  const p1 = plan.rankVets(x, [best, other])[0];
+  assert.equal(p1.v.id, best.id);
+  const r = plan.labPlan([{ x, p1 }], [best, other], 2);
+  assert.ok(r.picks.every((p) => p.v.id === best.id && Object.keys(p.add).join() === "blue"), "her Stamina blue fills the ace's gap");
+  assert.equal(r.picks.reduce((n, p) => n + p.size, 0), 2, "both reports on it: 1★ → 3★");
+  assert.equal(r.picks[r.picks.length - 1].to.blue, 3);
+  assert.ok(r.picks.every((p) => p.gain > 0));
+  const lone = plan.labPlan([{ x, p1 }], [best, other], 4);
+  assert.equal(lone.picks.reduce((n, p) => n + p.size, 0), 2, "a report that adds nothing isn't suggested");
+  assert.equal(lone.left, 2);
+  assert.equal(plan.labPlan([{ x, p1: null }], [best], 3).counted, 0, "an ace without a Parent 1 isn't counted");
+});
+
+test("Tachyon's lab: with a new Parent 1 planned, a raise on her veteran parent counts as a grandparent's", () => {
+  const x = plan.context({ ace: { cid: ace.cid, tid: ace.id }, race: { preset, style: "Senkou" }, rel, offers: null, build: E.BUILDS[preset.build], gaps: [0, 250, 0, 0, 0] });
+  const gp = vet(uniq[3], [], { blue: [1, 2] });
+  const fresh = plan.rankFresh(x, [gp], [uniq[2].id], {})[0];
+  assert.ok(fresh && fresh.kind === "fresh" && +fresh.f.g11.cid === +gp.cid);
+  const r = plan.labPlan([{ x, p1: fresh }], [gp], 1);
+  assert.equal(r.picks.length, 1);
+  assert.deepEqual(r.picks[0].add, { blue: 1 });
+  assert.equal(r.picks[0].per[0].as, "gp");
+  assert.ok(r.picks[0].gain > 0, "her Stamina 3★ as the ace's grandparent fills more of the gap");
+});
+
+test("Tachyon's lab: two reports on one spark when one alone can't beat the family planned now", () => {
+  const x = plan.context({ ace: { cid: ace.cid, tid: ace.id }, race: { preset, style: "Senkou" }, rel, offers: null, build: E.BUILDS[preset.build], gaps: [0, 250, 0, 0, 0] });
+  const p1v = vet(uniq[0], [[top[0], 2]], { blue: [1, 2], parents: [uniq[5], uniq[6]] });
+  const rival = vet(uniq[1], [[top[0], 2]], { blue: [1, 1], parents: [uniq[5], uniq[6]] });
+  const rows = plan.rankVets(x, [p1v, rival]);
+  const p1 = rows[0];
+  assert.equal(p1.v.id, p1v.id);
+  const e = plan.labAce(x, p1, null);
+  const one = e.value(rival, plan.labSelf(rival.self, { blue: 1 })).y, two = e.value(rival, plan.labSelf(rival.self, { blue: 2 })).y;
+  assert.ok(two > one, "3★ is worth more than 2★");
+  // Her family planned now is worth between the two: one report alone can't beat it, two can.
+  const planned = Object.assign({}, p1, { value: (one + two) / 2 });
+  assert.equal(plan.labPlan([{ x, p1: planned }], [rival], 1).picks.length, 0, "one report alone adds nothing");
+  const r = plan.labPlan([{ x, p1: planned }], [rival], 2);
+  assert.equal(r.picks.length, 1);
+  assert.deepEqual([r.picks[0].size, r.picks[0].from.blue, r.picks[0].to.blue], [2, 1, 3], "two reports on her blue together");
+  assert.ok(Math.abs(r.picks[0].gain - (two - planned.value)) < 1e-9);
+});
