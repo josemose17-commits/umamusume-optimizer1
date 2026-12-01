@@ -792,7 +792,100 @@
       return Object.assign(rows, { hidden });
     }
 
-    return { aceFirst, context, outlook, trainedParent, itSkills, familyCover, pinkFocus, rankVets, rankFresh, freshWins, blueSplit, rentalCover, bestRentals, P2_SLOTS, racePlan, upTo, popular, rates, freshWhites, extraOf, baseline, ssLimit, missingWhites, umaMoe, rentalSearch, searchSummary, trainingRentalSearch, rankTrainingRentals, trainingFamily, trainingStart, atRaceCount, raceWins, saddlesOf, rankRentals, want, rentalFor, fam, inherited, trainee };
+    // ---- Tachyon's lab (Agnes Tachyon's factor research event) ----
+    // A Factor Research Report adds 1★ to one of a veteran's own sparks: her blue, her pink or
+    // her green, up to 3★ (whites can't be raised). Only her own: copies of her already in your
+    // other veterans' lines stay as they were. Two reports can take one spark from 1★ to 3★.
+    const LAB_KINDS = ["blue", "pink", "green"];
+    const labStars = (self, kind) => (kind === "green" ? +self.green || 0 : ((self[kind] || [])[1]) || 0);
+    // Her sparks with the reports in ups ({ blue|pink|green: how many }) applied.
+    function labSelf(self, ups) {
+      const out = Object.assign({}, self, { blue: (self.blue || [0, 0]).slice(), pink: (self.pink || [0, 0]).slice() });
+      if (ups.blue) out.blue[1] = Math.min(3, out.blue[1] + ups.blue);
+      if (ups.pink) out.pink[1] = Math.min(3, out.pink[1] + ups.pink);
+      if (ups.green) out.green = Math.min(3, (+out.green || 0) + ups.green);
+      return out;
+    }
+    // A spark the lab can raise: she has it (a green only if she has her unique's spark) and it's under 3★.
+    const labCan = (self, kind, ups) => { const s = labStars(self, kind); return s > 0 && s + ((ups && ups[kind]) || 0) < 3; };
+    // One ace's plan (p1: Find Parent 1's choice; rental: Parent 2 when it went first): what her
+    // family is worth now (base), and what it's worth with a veteran's raised sparks in the two
+    // places a veteran helps her: as Parent 1 herself, and as the new Parent 1's parent (a
+    // grandparent of the ace). → { base, value(v, self) → { y: the best of those, as: "p1" |
+    // "gp" }, or null }.
+    function labAce(x, p1, rental) {
+      if (!x || !p1 || !p1.f) return null;
+      const base = p1.value;
+      const ace = +x.ace.cid, fresh = p1.kind === "fresh" && p1.t;
+      const extra = (s, parents) => (fresh ? freshExtra(x, p1.t, s, p1.offers, p1.rates, parents, p1.learning).value : 0);
+      const freshNow = fresh ? (() => { const s = fam.score(familyOf(p1.f), x); return s.value + extra(s, p1.parents || []); })() : 0;
+      return {
+        base,
+        value(v, self) {
+          if (+v.cid === ace) return null;
+          let best = null;
+          const vv = Object.assign({}, v, { self });
+          // As Parent 1, with the same Parent 2 as the plan.
+          const { f } = vetFamily(x, vv, rental || null), s = fam.score(familyOf(f), x);
+          if (!s.problems.length) best = { y: s.value, as: "p1" };
+          // As the new parent's parent (her first parent's place), if the plan trains a new one.
+          if (fresh && +v.cid !== +p1.t.cid && !(p1.f.g12 && +p1.f.g12.cid === +v.cid)) {
+            const parents = [vv].concat((p1.parents || []).slice(1));
+            const f2 = Object.assign({}, p1.f, { g11: member(self, v.tid) }), s2 = fam.score(familyOf(f2), x);
+            if (!s2.problems.length) { const y = base + (s2.value + extra(s2, parents)) - freshNow; if (!best || y > best.y) best = { y, as: "gp" }; }
+          }
+          return best;
+        },
+      };
+    }
+    // The best n reports for your aces (aces: [{ x, p1, rental, weight }]). A raise often only
+    // pays once it's big enough to beat the family planned now (her pink 1★ → 3★, not → 2★), so
+    // each step weighs every set of 1 up to the reports left on one veteran's sparks, and takes
+    // the one that adds the most lengths per report over all the aces (weighted), each counted
+    // against that ace's best family so far. → { picks: [{ v, add: { blue|pink|green: reports },
+    // from, to (stars per kind), size: reports, gain, per: [{ i, gain, as }] }], top: the best
+    // raises at the first step, for the table, counted: aces it could check }.
+    const LAB_MIN = 0.005;
+    function labPlan(aces, vets, n) {
+      const evals = (aces || []).map((a) => labAce(a.x, a.p1, a.rental));
+      const cur = evals.map((e) => (e ? e.base : 0)), w = (aces || []).map((a) => (a.weight == null ? 1 : a.weight));
+      const ups = new Map(), picks = [];
+      let top = null, left = Math.max(0, Math.floor(n || 0));
+      while (left > 0) {
+        const rows = [];
+        (vets || []).forEach((v) => {
+          if (!v || !v.self) return;
+          const had = ups.get(v.id) || {};
+          const room = LAB_KINDS.map((k) => (labStars(v.self, k) > 0 ? Math.max(0, 3 - labStars(v.self, k) - (had[k] || 0)) : 0));
+          for (let b = 0; b <= room[0]; b++) for (let p = 0; p <= room[1]; p++) for (let g = 0; g <= room[2]; g++) {
+            const size = b + p + g;
+            if (!size || size > left) continue;
+            const add = {}, from = {}, to = {}, u = Object.assign({}, had);
+            [b, p, g].forEach((k, j) => { if (!k) return; const kind = LAB_KINDS[j]; add[kind] = k; from[kind] = labStars(v.self, kind) + (had[kind] || 0); u[kind] = (had[kind] || 0) + k; to[kind] = from[kind] + k; });
+            const self = labSelf(v.self, u);
+            let gain = 0;
+            const per = [];
+            evals.forEach((e, i) => {
+              if (!e) return;
+              const o = e.value(v, self), y = o ? Math.max(0, o.y - cur[i]) : 0;
+              if (y > 1e-9) { per.push({ i, gain: y, as: o.as }); gain += y * w[i]; }
+            });
+            rows.push({ v, add, from, to, u, size, gain, per, rate: gain / size });
+          }
+        });
+        rows.sort((a, b) => b.rate - a.rate || b.gain - a.gain || a.size - b.size || b.per.length - a.per.length);
+        if (!top) top = rows.filter((r) => r.rate >= LAB_MIN).slice(0, 10);
+        const best = rows[0];
+        if (!best || best.rate < LAB_MIN) break;
+        ups.set(best.v.id, best.u);
+        best.per.forEach(({ i, gain }) => { cur[i] += gain; });
+        picks.push(best);
+        left -= best.size;
+      }
+      return { picks, top: top || [], counted: evals.filter(Boolean).length, left };
+    }
+
+    return { labPlan, labAce, labSelf, labCan, LAB_KINDS, aceFirst, context, outlook, trainedParent, itSkills, familyCover, pinkFocus, rankVets, rankFresh, freshWins, blueSplit, rentalCover, bestRentals, P2_SLOTS, racePlan, upTo, popular, rates, freshWhites, extraOf, baseline, ssLimit, missingWhites, umaMoe, rentalSearch, searchSummary, trainingRentalSearch, rankTrainingRentals, trainingFamily, trainingStart, atRaceCount, raceWins, saddlesOf, rankRentals, want, rentalFor, fam, inherited, trainee };
   }
 
   const api = { kindSpark, create, MARGIN, FRESH_STARS, SS_SHARE, SPARK_P, STARS, LEARN_MAX, BASE_EXTRA, BASE_MIN, BLUE_IDS, PINK_IDS, UMA_MOE };

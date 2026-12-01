@@ -552,6 +552,7 @@
           <p class="mini">${esc(p.name)} · ${a ? STYLE_LABEL[styleOf(a)] : "no ace yet"}. Fill her gaps with blue sparks, make Parent 1 with a borrowed grandparent, borrow Parent 2, reach ${MIN_AFFINITY}+ affinity.</p>
           <p class="mini">${r && r.x.skillPlan ? `White targets follow the ace's source-checked purchases · ${r.x.skillPlan.model}${r.jointPasses ? ` · ${r.jointPasses} planning passes` : ""}. ${r.jointConverged===false ? "Targets shifted in the final check; find them again to compare another pass." : ""}` : "Find parents checks the ace's skill sources, then plans the white hints her purchases need."}</p>
           ${skipped}
+          ${labOn() && a ? `<p class="mini cmp-lab-note"><b>${LAB.name}:</b> ${esc(labWhen())}. <button type="button" class="linkish" data-step-go="vets">Where your reports go</button></p>` : ""}
           <div class="row-wrap cmp-chips" aria-label="Your team">${aces(c).filter((x) => trainee(x.tid)).map((x) => `<button type="button" class="chip${a && x.tid === a.tid ? " active" : ""}" data-cmp-sel="${x.tid}" aria-pressed="${!!a && x.tid === a.tid}">${esc(tName(trainee(x.tid)))}</button>`).join("")}<button type="button" class="linkish" data-goto-tab="cm">${a ? "Team and decks in CM & decks" : "Pick your team in CM & decks"} →</button></div>
         </section>
         ${steps}
@@ -1125,12 +1126,68 @@
       return note + searchHTML("Parent 2 search", l, "ace", d.rental, tName(trainee(a.tid)) + ", with " + (p1 ? tName(p1) : "Parent 1") + " as Parent 1");
     }
 
+    // ---------- Tachyon's lab ----------
+    // Agnes Tachyon's factor research event (Global: "Agnes Tachyon's Sparks for Science"). Its
+    // dates aren't in GameTora's or the calculator's data: these are Game8's December schedule.
+    // Its reports: up to 3 from the event's gauge (careers, Team Trials, daily races).
+    const LAB = { name: "Tachyon's lab", full: "Agnes Tachyon's Sparks for Science", start: "2026-12-20", end: "2026-12-29", reports: 3, ahead: 21 };
+    const dayDiff = (a, b) => Math.round((Date.parse(a) - Date.parse(b)) / 86400000);
+    const labOn = () => ctx.today <= LAB.end && dayDiff(LAB.start, ctx.today) <= LAB.ahead;
+    const labWhen = () => ctx.today < LAB.start ? `${LAB.full} runs Dec 20–29 (in ${plural(dayDiff(LAB.start, ctx.today), "day")})` : `${LAB.full} is on until Dec 29`;
+    const labReports = (c) => { const n = c.labReports === "" || c.labReports == null ? LAB.reports : +c.labReports; return Number.isFinite(n) && n >= 0 && n <= 9 ? Math.round(n) : LAB.reports; };
+    // Every ace of the cups ahead with a Find Parent 1 result (saved ones too): her family as
+    // planned, and the aces of those cups' teams who have none yet.
+    function labAces(c) {
+      const ahead = new Map(cups().map((q) => [q.id, q])), list = [], missing = [];
+      found.forEach((r, k) => {
+        const [cupId, tid] = k.split("|"), q = ahead.get(cupId);
+        if (!q || !r || !r.x || !r.p1 || !trainee(tid)) return;
+        list.push({ key: k, q, t: trainee(tid), x: r.x, p1: r.p1, rental: r.rentalFirst ? r.rentalFirst.r : null, weight: 1 });
+      });
+      ahead.forEach((q) => (c.byCup[q.id] || []).forEach((a) => { if (trainee(a.tid) && !found.has(q.id + "|" + a.tid)) missing.push({ q, t: trainee(a.tid) }); }));
+      const at = (q) => (q.global && q.global.start) || "";
+      list.sort((a, b) => at(a.q).localeCompare(at(b.q)));
+      return { list, missing };
+    }
+    let labMemo = null;
+    function labResult(c) {
+      const vets = ctx.veterans().list, n = labReports(c), { list, missing } = labAces(c);
+      const key = JSON.stringify([ctx.veterans().at, vets.length, n, list.map((a) => a.key + ":" + (found.get(a.key).at || ""))]);
+      if (labMemo && labMemo.key === key) return labMemo;
+      const plan = list.length && vets.length ? CP.labPlan(list, vets, n) : { picks: [], top: [], counted: 0 };
+      labMemo = { key, n, list, missing, plan };
+      return labMemo;
+    }
+    const labSpark = (v, kind) => kind === "blue" ? F.STAT_LABELS[v.self.blue[0]] + " blue" : kind === "pink" ? F.APT_LABELS[v.self.pink[0]] + " pink" : "green (her unique)";
+    const aceLabel = (a) => `${tName(a.t)} · ${ctx.cupLabel(a.q)}`;
+    function labHTML(c) {
+      const vets = ctx.veterans().list;
+      const head = `<h4>${LAB.name}: where your reports go</h4>
+        <p class="mini">${esc(labWhen())}. Each Factor Research Report adds 1★ to one of a veteran's own sparks: her <b>blue</b>, <b>pink</b> or <b>green</b>, up to 3★ (whites can't be raised; two reports can take one spark from 1★ to 3★). It changes her own sparks only: copies of her already in your other veterans' lines stay as they were. Reports you don't use are lost when it ends.</p>
+        <div class="row-wrap"><label class="field"><span>Reports you have</span><input type="number" inputmode="numeric" min="0" max="9" step="1" id="cmpLabN" value="${labReports(c)}"></label><span class="mini">The event's gauge gives up to 3; add any you bought.</span></div>`;
+      if (!vets.length) return head + `<p class="mini cmp-lab-out">Import your veterans first.</p>`;
+      const L = labResult(c), fmtG = (g) => "+" + (Math.round(g * 100) / 100).toFixed(2) + " L";
+      if (!L.list.length) return head + `<p class="mini cmp-lab-out">Run Find Parent 1 for your aces of the cups ahead: the reports are weighed against their families.${L.missing.length ? ` Your aces without one: ${L.missing.map((m) => esc(tName(m.t) + " · " + ctx.cupLabel(m.q))).join(", ")}.` : ""}</p>`;
+      const as = { p1: "as Parent 1", gp: "as the new parent's parent" };
+      const helps = (row) => row.per.map((q) => `${esc(aceLabel(L.list[q.i]))} <span class="mini">${as[q.as]} ${fmtG(q.gain)}</span>`).join("<br>");
+      const raise = (p) => Object.keys(p.add).map((k) => `${esc(labSpark(p.v, k))} ${p.from[k]}★ → ${p.to[k]}★`).join(" + ") + (p.size > 1 ? ` <span class="mini">(${p.size} reports)</span>` : "");
+      const reportNos = (i) => { const from = L.plan.picks.slice(0, i).reduce((n, p) => n + p.size, 0) + 1, to = from + L.plan.picks[i].size - 1; return from === to ? String(from) : from + "–" + to; };
+      const advice = "The guides' advice for spare reports: a distance pink to 3★, or the blue of a grandparent with great whites.";
+      const picks = L.plan.picks.length ? `<div class="table-wrap"><table class="plan"><thead><tr><th>Reports</th><th>Veteran</th><th>Raise</th><th class="num">Adds</th><th>For</th></tr></thead><tbody>${L.plan.picks.map((p, i) => `<tr><td class="num">${reportNos(i)}</td><td>${esc(vetName(p.v))}<div class="mini">${esc(sparks(p.v.self) || "")}</div></td><td>${raise(p)}</td><td class="num">${fmtG(p.gain)}</td><td class="mini">${helps(p)}</td></tr>`).join("")}</tbody></table></div>`
+        + (L.plan.left > 0 ? `<p class="mini cmp-lab-out">${plural(L.plan.left, "report")} left over: no other raise adds to these families. ${advice}</p>` : "")
+        : `<p class="mini cmp-lab-out">No raise changes these aces' best families. ${advice}</p>`;
+      const alt = L.plan.top.length > L.plan.picks.length ? `<details data-cmp-open="lab-top"${opened["lab-top"] ? " open" : ""}><summary class="mini">Other raises worth a report (${L.plan.top.length})</summary><div class="table-wrap"><table class="plan"><thead><tr><th>Veteran</th><th>Raise</th><th class="num">Adds</th><th>For</th></tr></thead><tbody>${L.plan.top.map((p) => `<tr><td>${esc(vetName(p.v))}</td><td>${raise(p)}</td><td class="num">${fmtG(p.gain)}</td><td class="mini">${helps(p)}</td></tr>`).join("")}</tbody></table></div><p class="mini">Each one on its own (one or a few reports on one veteran), against the families as planned now, best per report first.</p></details>` : "";
+      return head + picks + alt
+        + `<p class="mini cmp-lab-out"><b>Counted:</b> ${L.list.map((a) => esc(aceLabel(a))).join(", ")}, each one's family as Find Parent 1 planned it (Parent 1, her parents, Parent 2). A report counts what it adds to an ace's best family, whether the raised veteran is her Parent 1 or the new Parent 1's parent; each ace counts the same.${L.missing.length ? ` Not counted yet (no Find Parent 1): ${L.missing.map((m) => esc(tName(m.t) + " · " + ctx.cupLabel(m.q))).join(", ")}.` : ""} After the event, import your veterans again so the site sees the new stars.</p>`;
+    }
+
     // ⑤ The ace's family affinity: the minimum, or what's missing.
     // Your veterans for this cup (LightBirb's Parenting 201): where to branch off your core loop
     // (exit points) and which ones you can transfer (cleanout). Marks only; nothing is removed.
     function vetsHTML(r) {
       const VP = root.UmaVetPlan, vets = ctx.veterans().list;
-      if (!VP || !vets.length) return `<p class="mini">Import your veterans (Parent 1, below the ranking) to see exit points and the cleanout.</p>`;
+      const lab = labOn() ? labHTML(st()) : "";
+      if (!VP || !vets.length) return lab + `<p class="mini">Import your veterans (Parent 1, below the ranking) to see exit points and the cleanout.</p>`;
       const meta = ctx.SB.DATA.skills, family = (id) => (meta[id] ? meta[id][0] : id);
       const apt = (i) => F.APT_LABELS[i], stat = (i) => F.STAT_LABELS[i];
       let exits = "";
@@ -1157,7 +1214,7 @@
       const GP = root.UmaGeneralParents;
       const marks = VP.cleanout(vets, { family, aptName: apt, whiteName: (f) => ctx.skillName(f), general: GP ? (v, style) => GP.vetFit(v, style, family).score : null, generalStyles: ctx.parentStyles ? ctx.parentStyles() : null, styleName: (st) => GP ? GP.STYLE_LABEL[st] : st });
       const keep = vets.filter((v) => marks.get(v.id).keep), go = vets.filter((v) => !marks.get(v.id).keep);
-      return exits + `<details data-cmp-open="cleanout"><summary class="mini">Veteran cleanout: ${keep.length} to keep, ${go.length} safe to transfer</summary>
+      return lab + exits + `<details data-cmp-open="cleanout"><summary class="mini">Veteran cleanout: ${keep.length} to keep, ${go.length} safe to transfer</summary>
         <p class="mini">Keeps the best blue + pink for each pink, your best of each character (her green), the only veteran with a 2★+ white, and your best general grandparent for each of your Medium &amp; Long team's styles (General grandparents). The rest are safe to transfer; the app removes nothing.</p>
         <div class="table-wrap"><table class="plan"><thead><tr><th>Veteran</th><th>Sparks</th><th>Mark</th></tr></thead><tbody>${keep.concat(go).map((v) => { const m = marks.get(v.id); return `<tr${m.keep ? "" : ' class="cmp-cut"'}><td>${esc(vetName(v))}</td><td class="mini">${sparks(v.self)}</td><td>${m.keep ? "Keep <span class=\"mini\">· " + esc(m.why.join("; ")) + "</span>" : "Safe to transfer"}</td></tr>`; }).join("")}</tbody></table></div></details>`;
     }
@@ -1340,6 +1397,7 @@
       }
       if (ds.tmFixed != null) { const x = maker(c).pool[+ds.tmFixed]; if (x) x.fixed = t.checked; ctx.save(); ctx.rerender(); return true; }
       if (t.id === "cmpCup") { c.cup = t.value; editAce = null; ctx.save(); ctx.rerender(); return true; }
+      if (t.id === "cmpLabN") { c.labReports = t.value === "" ? "" : Math.max(0, Math.min(9, Math.round(+t.value) || 0)); ctx.save(); ctx.rerender(); return true; }
       if (t.id === "cmpVetsFile") {
         const file = t.files && t.files[0];
         if (file) { const fr = new root.FileReader(); fr.onload = () => { ctx.importVeterans(String(fr.result)); afterImport(); }; fr.readAsText(file); }
