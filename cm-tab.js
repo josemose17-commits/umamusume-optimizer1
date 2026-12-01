@@ -1142,10 +1142,14 @@
     // family as planned, and the aces of those cups' teams who have none yet.
     function labAces(c) {
       const ahead = new Map(cups().filter((q) => q.kind === "cm").map((q) => [q.id, q])), list = [], missing = [];
+      // Grandparents only: a raised veteran is the new Parent 1's parent. An ace whose plan has
+      // your veteran as Parent 1 uses her best new-parent plan from the same search, if it found one.
       found.forEach((r, k) => {
         const [cupId, tid] = k.split("|"), q = ahead.get(cupId);
-        if (!q || !r || !r.x || !r.p1 || !trainee(tid)) return;
-        list.push({ key: k, q, t: trainee(tid), x: r.x, p1: r.p1, rental: r.rentalFirst ? r.rentalFirst.r : null, weight: 1 });
+        if (!q || !r || !r.x || !trainee(tid)) return;
+        const p1 = r.p1 && r.p1.kind === "fresh" ? r.p1 : (r.fresh || [])[0] || null;
+        if (!p1) { missing.push({ q, t: trainee(tid), why: "no new-parent plan (Make Parent 1: a new parent from your veteran)" }); return; }
+        list.push({ key: k, q, t: trainee(tid), x: r.x, p1, rental: r.rentalFirst ? r.rentalFirst.r : null, weight: 1, gpOnly: true });
       });
       ahead.forEach((q) => (c.byCup[q.id] || []).forEach((a) => { if (trainee(a.tid) && !found.has(q.id + "|" + a.tid)) missing.push({ q, t: trainee(a.tid) }); }));
       const at = (q) => (q.global && q.global.start) || "";
@@ -1188,7 +1192,7 @@
       }).join("");
       const team = L.list.length > 1 ? `<details data-cmp-open="lab-team"${opened["lab-team"] ? " open" : ""}><summary class="mini">Spread over the whole team</summary>${L.plan.picks.length ? table(L.plan, true) : `<p class="mini">No raise changes these aces' best families.</p>`}<p class="mini">The reports that add the most over every ace together (each ace counts the same).</p></details>` : "";
       return head + each + (L.list.length ? `<p class="mini cmp-lab-out">${advice}</p>` : "") + team
-        + `<p class="mini cmp-lab-out"><b>Your coming CMs:</b> each ace's family as Find Parent 1 planned it (Parent 1, her parents, Parent 2). A report counts what it adds to her best family, whether the raised veteran is her Parent 1 or the new Parent 1's parent; two or three reports on one veteran count together when one alone can't beat the plan.${L.missing.length ? ` Not in yet (no Find Parent 1): ${L.missing.map((m) => esc(tName(m.t) + " · " + ctx.cupLabel(m.q))).join(", ")}.` : ""} After the event, import your veterans again so the site sees the new stars.</p>`;
+        + `<p class="mini cmp-lab-out"><b>Your coming CMs:</b> each ace's family as Find Parent 1 planned it (Parent 1, her parents, Parent 2). Grandparents only: a report counts what it adds to her family with the raised veteran as the new Parent 1's parent (the ace's grandparent); two or three reports on one veteran count together when one alone can't beat the plan.${L.missing.length ? ` Not in yet: ${L.missing.map((m) => esc(tName(m.t) + " · " + ctx.cupLabel(m.q) + " (" + (m.why || "no Find Parent 1") + ")")).join(", ")}.` : ""} After the event, import your veterans again so the site sees the new stars.</p>`;
     }
 
     // ⑤ The ace's family affinity: the minimum, or what's missing.

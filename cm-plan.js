@@ -813,7 +813,8 @@
     // places a veteran helps her: as Parent 1 herself, and as the new Parent 1's parent (a
     // grandparent of the ace). → { base, value(v, self) → { y: the best of those, as: "p1" |
     // "gp" }, or null }.
-    function labAce(x, p1, rental) {
+    // gpOnly: only as the new parent's parent (the raised veteran stays a grandparent).
+    function labAce(x, p1, rental, gpOnly) {
       if (!x || !p1 || !p1.f) return null;
       const base = p1.value;
       const ace = +x.ace.cid, fresh = p1.kind === "fresh" && p1.t;
@@ -826,8 +827,7 @@
           let best = null;
           const vv = Object.assign({}, v, { self });
           // As Parent 1, with the same Parent 2 as the plan.
-          const { f } = vetFamily(x, vv, rental || null), s = fam.score(familyOf(f), x);
-          if (!s.problems.length) best = { y: s.value, as: "p1" };
+          if (!gpOnly) { const { f } = vetFamily(x, vv, rental || null), s = fam.score(familyOf(f), x); if (!s.problems.length) best = { y: s.value, as: "p1" }; }
           // As the new parent's parent (her first parent's place), if the plan trains a new one.
           if (fresh && +v.cid !== +p1.t.cid && !(p1.f.g12 && +p1.f.g12.cid === +v.cid)) {
             const parents = [vv].concat((p1.parents || []).slice(1));
@@ -847,7 +847,7 @@
     // raises at the first step, for the table, counted: aces it could check }.
     const LAB_MIN = 0.005;
     function labPlan(aces, vets, n) {
-      const evals = (aces || []).map((a) => labAce(a.x, a.p1, a.rental));
+      const evals = (aces || []).map((a) => labAce(a.x, a.p1, a.rental, a.gpOnly));
       const cur = evals.map((e) => (e ? e.base : 0)), w = (aces || []).map((a) => (a.weight == null ? 1 : a.weight));
       const ups = new Map(), picks = [];
       let top = null, left = Math.max(0, Math.floor(n || 0));

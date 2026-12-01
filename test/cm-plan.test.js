@@ -719,3 +719,15 @@ test("Tachyon's lab: two reports on one spark when one alone can't beat the fami
   assert.deepEqual([r.picks[0].size, r.picks[0].from.blue, r.picks[0].to.blue], [2, 1, 3], "two reports on her blue together");
   assert.ok(Math.abs(r.picks[0].gain - (two - planned.value)) < 1e-9);
 });
+
+test("Tachyon's lab, grandparents only: a raise counts only as the new parent's parent", () => {
+  const x = plan.context({ ace: { cid: ace.cid, tid: ace.id }, race: { preset, style: "Senkou" }, rel, offers: null, build: E.BUILDS[preset.build], gaps: [0, 250, 0, 0, 0] });
+  const gp = vet(uniq[3], [], { blue: [1, 2] });
+  const fresh = plan.rankFresh(x, [gp], [uniq[2].id], {})[0];
+  const lone = vet(uniq[4], top.slice(0, 3).map((id) => [id, 3]), { blue: [1, 1] });
+  // As Parent 1 she'd beat the plan; as a grandparent her blue still counts.
+  const both = plan.labPlan([{ x, p1: fresh }], [gp, lone], 3), gps = plan.labPlan([{ x, p1: fresh, gpOnly: true }], [gp, lone], 3);
+  assert.ok(gps.picks.every((p) => p.per.every((q) => q.as === "gp")), "never as Parent 1");
+  assert.ok(gps.picks.length > 0);
+  assert.ok(both.picks.some((p) => p.per.some((q) => q.as === "p1")) || both.picks.length === gps.picks.length);
+});
