@@ -731,3 +731,13 @@ test("Tachyon's lab, grandparents only: a raise counts only as the new parent's 
   assert.ok(gps.picks.length > 0);
   assert.ok(both.picks.some((p) => p.per.some((q) => q.as === "p1")) || both.picks.length === gps.picks.length);
 });
+
+test("Tachyon's lab: only the veterans an ace may count (her general grandparents) get her reports", () => {
+  const x = plan.context({ ace: { cid: ace.cid, tid: ace.id }, race: { preset, style: "Senkou" }, rel, offers: null, build: E.BUILDS[preset.build], gaps: [0, 250, 0, 0, 0] });
+  const gp = vet(uniq[3], [], { blue: [1, 2] }), other = vet(uniq[4], [], { blue: [1, 1] });
+  const fresh = plan.rankFresh(x, [gp], [uniq[2].id], {})[0];
+  const all = plan.labPlan([{ x, p1: fresh, gpOnly: true }], [gp, other], 3);
+  const only = plan.labPlan([{ x, p1: fresh, gpOnly: true, only: new Set([other.id]) }], [gp, other], 3);
+  assert.ok(all.picks.some((p) => p.v.id === gp.id));
+  assert.ok(only.picks.every((p) => p.v.id === other.id), "the veteran outside her pool gets none");
+});
