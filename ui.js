@@ -27,10 +27,11 @@
   };
   // The sidebar, by what you're doing: playing a career, planning ahead, reading, your own data.
   const NAV = [
-    ["Career", [["coach", "Turn-by-turn coach"], ["plan", "Turn plan"], ["log", "Career log"]]],
-    ["Planning", [["cm", "CM & decks"], ["parents", "Parents"], ["skillopt", "Skill optimizer"], ["pulls", "Pull planner"]]],
+    // In the order you build an ace: your data, the plan, then training her; reference last.
+    ["My Data", [["data", "Import & backup"], ["cards", "Support cards"], ["trainees", "Trainees"]]],
+    ["Plan", [["cm", "CM & decks"], ["parents", "Parents"], ["skillopt", "Skill optimizer"], ["pulls", "Pull planner"]]],
+    ["Train", [["coach", "Turn-by-turn coach"], ["plan", "Turn plan"], ["log", "Career log"]]],
     ["Reference", [["guide", "Scenario guide"], ["all", "All scenarios"], ["tiers", "Tier list"]]],
-    ["My Data", [["cards", "Support cards"], ["trainees", "Trainees"], ["data", "Import & backup"]]],
   ];
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const store = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } return null; };
@@ -67,7 +68,16 @@
     if (!root.document) return;
     root.document.body.dataset.page = tab;
     root.document.querySelectorAll("#sidebar [data-tab]").forEach((b) => { if (b.dataset.tab === tab) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); });
+    // Scenario, Build and New career are the active career's settings: shown on the career pages
+    // (and the scenario guide, which follows the scenario); New career stays an outline button
+    // elsewhere, so each page's own main action is the one bright button.
+    const career = CAREER_PAGES.includes(tab);
+    root.document.body.classList.toggle("career-page", career);
+    root.document.body.classList.toggle("scenario-page", career || tab === "guide");
+    const nc = root.document.getElementById("newCareer");
+    if (nc) nc.classList.toggle("ghost", !career);
   }
+  const CAREER_PAGES = ["coach", "plan", "log"];
   // Wires the header's menu and theme buttons and the drawer's scrim.
   function init() {
     const $ = (s) => root.document.querySelector(s);
@@ -261,13 +271,57 @@
   // Moves what a page draws behind its (?)s, as it draws it (before the browser paints).
   function watchNotes(el) {
     if (!el || !root.MutationObserver) return;
-    const obs = new root.MutationObserver(() => { tidy(el); obs.takeRecords(); if (open && !open.btn.isConnected) { open = null; pinned = false; } });
+    const obs = new root.MutationObserver(() => { tidy(el); applyFilters(el); obs.takeRecords(); if (open && !open.btn.isConnected) { open = null; pinned = false; } });
     obs.observe(el, { childList: true, subtree: true });
     tidy(el);
     initHelp();
   }
 
-  const api = { NAV, ICON, navHTML, label, init, setActive, closeDrawer, toggleNav, toggleTheme, FOLD_MIN, isLong, foldable, tidy, watchNotes, closeHelp };
+  // ---------- Filtered tables ----------
+  // A long table with filter chips and a search box: filterHTML(name, chips, opts) above a table
+  // whose rows carry data-tag="<chip key>" and data-text="<what the search matches>". Chips and
+  // search are remembered per table name for this visit, so a redraw keeps them.
+  // chips: [[key, label, count]]; opts.on: the keys shown at first; opts.search: a placeholder.
+  const vt = new Map();
+  function filterState(name, on) { if (!vt.has(name)) vt.set(name, { on: new Set(on), q: "" }); return vt.get(name); }
+  function filterHTML(name, chips, opts = {}) {
+    const st = filterState(name, opts.on || chips.map((c) => c[0]));
+    return `<div class="vt-bar" data-vt="${esc(name)}" data-show="${esc([...st.on].join(" "))}">${chips.map(([k, l, n]) => `<button type="button" class="vt-chip" data-vt-chip="${esc(k)}" aria-pressed="${st.on.has(k)}">${esc(l)}${n != null ? ` <span class="num">${n}</span>` : ""}</button>`).join("")}${opts.search ? `<input type="search" class="vt-search" data-vt-search placeholder="${esc(opts.search)}" value="${esc(st.q)}" aria-label="${esc(opts.search)}">` : ""}</div>`;
+  }
+  // The rows the chips and search let through: hidden ones get the vt-off class.
+  function applyFilter(bar) {
+    if (!bar) return;
+    const st = vt.get(bar.dataset.vt);
+    let table = bar.nextElementSibling;
+    while (table && !table.querySelector("table") && table.tagName !== "TABLE") table = table.nextElementSibling;
+    if (!st || !table) return;
+    const q = st.q.trim().toLowerCase();
+    table.querySelectorAll("tr[data-tag]").forEach((tr) => {
+      const show = st.on.has(tr.dataset.tag) && (!q || (tr.dataset.text || tr.textContent).toLowerCase().includes(q));
+      tr.classList.toggle("vt-off", !show);
+    });
+  }
+  function applyFilters(el) { (el || root.document).querySelectorAll(".vt-bar").forEach(applyFilter); }
+  if (root.document) {
+    root.document.addEventListener("click", (e) => {
+      const chip = e.target.closest && e.target.closest("[data-vt-chip]");
+      if (!chip) return;
+      const bar = chip.closest(".vt-bar"), st = bar && vt.get(bar.dataset.vt);
+      if (!st) return;
+      const k = chip.dataset.vtChip;
+      if (st.on.has(k)) st.on.delete(k); else st.on.add(k);
+      chip.setAttribute("aria-pressed", String(st.on.has(k)));
+      bar.dataset.show = [...st.on].join(" ");
+      applyFilter(bar);
+    });
+    root.document.addEventListener("input", (e) => {
+      if (!e.target.matches || !e.target.matches("[data-vt-search]")) return;
+      const bar = e.target.closest(".vt-bar"), st = bar && vt.get(bar.dataset.vt);
+      if (st) { st.q = e.target.value; applyFilter(bar); }
+    });
+  }
+
+  const api = { NAV, ICON, navHTML, label, init, setActive, closeDrawer, toggleNav, toggleTheme, FOLD_MIN, isLong, foldable, tidy, watchNotes, closeHelp, filterHTML, applyFilters, filterState };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.UmaUI = api;
 })(typeof window !== "undefined" ? window : globalThis);
