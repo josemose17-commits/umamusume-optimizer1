@@ -839,7 +839,8 @@
       };
     }
     // The best n reports for your aces (aces: [{ x, p1, rental, weight, gpOnly, only: Set of the
-    // veteran ids that may count for her (her best general grandparents), or none for all }]). A raise often only
+    // veteran ids that may count for her (her best general grandparents), or none for all, order:
+    // those ids by priority (one ace only) }]). A raise often only
     // pays once it's big enough to beat the family planned now (her pink 1★ → 3★, not → 2★), so
     // each step weighs every set of 1 up to the reports left on one veteran's sparks, and takes
     // the one that adds the most lengths per report over all the aces (weighted), each counted
@@ -876,6 +877,10 @@
         });
         rows.sort((a, b) => b.rate - a.rate || b.gain - a.gain || a.size - b.size || b.per.length - a.per.length);
         if (!top) top = rows.filter((r) => r.rate >= LAB_MIN).slice(0, 10);
+        // One ace with an order (her general grandparents, most white sparks first): the first
+        // veteran in it with a raise that adds anything gets the report, whatever the others' raises.
+        const order = aces && aces.length === 1 && aces[0].order;
+        if (order) { const first = order.find((id) => rows.some((r) => r.v.id === id && r.rate >= LAB_MIN)); if (first != null) { const keep = rows.filter((r) => r.v.id === first); rows.length = 0; rows.push(...keep); } }
         const best = rows[0];
         if (!best || best.rate < LAB_MIN) break;
         ups.set(best.v.id, best.u);

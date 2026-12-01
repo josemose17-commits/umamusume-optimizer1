@@ -741,3 +741,16 @@ test("Tachyon's lab: only the veterans an ace may count (her general grandparent
   assert.ok(all.picks.some((p) => p.v.id === gp.id));
   assert.ok(only.picks.every((p) => p.v.id === other.id), "the veteran outside her pool gets none");
 });
+
+test("Tachyon's lab: with an order, the first veteran in it gets the reports before a better raise elsewhere", () => {
+  const x = plan.context({ ace: { cid: ace.cid, tid: ace.id }, race: { preset, style: "Senkou" }, rel, offers: null, build: E.BUILDS[preset.build], gaps: [0, 250, 0, 0, 0] });
+  const gp = vet(uniq[3], [], { blue: [1, 2] }), other = vet(uniq[4], [], { blue: [1, 1] });
+  other.self.pink = [5, 1];
+  const fresh = plan.rankFresh(x, [gp], [uniq[2].id], {})[0];
+  const helps = new Set(plan.labPlan([{ x, p1: fresh, gpOnly: true }], [gp, other], 1).top.map((r) => r.v.id));
+  assert.ok(helps.size > 0);
+  [[gp.id, other.id], [other.id, gp.id]].forEach((order) => {
+    const r = plan.labPlan([{ x, p1: fresh, gpOnly: true, order }], [gp, other], 1);
+    assert.equal(r.picks[0].v.id, order.find((id) => helps.has(id)), "the first in the order with a raise that helps, whatever the other's raise");
+  });
+});

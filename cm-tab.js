@@ -1157,16 +1157,17 @@
       list.sort((a, b) => at(a.q).localeCompare(at(b.q)));
       return { list, missing };
     }
-    // Your best general grandparents for a running style (general-parents.js: uma.guide's general
-    // parent skills for it, her parents' at half, a Stamina/Power blue and a pink in the style),
-    // the ones with any of those skills: the only ones the lab raises for an ace of that style.
+    // Your best general grandparents for a running style (general-parents.js): her white sparks of
+    // uma.guide's general parent skills for it first (her parents' at half), her blue and pink only
+    // on a tie; the only ones the lab raises for an ace of that style, in that order.
     const GENERAL_POOL = 5;
     function generalPool(style, aceCid) {
       const GP = root.UmaGeneralParents;
       if (!GP || !style) return null;
       const meta = ctx.SB.DATA.skills, family = (id) => (meta[id] ? meta[id][0] : id), st = style === "Oonige" ? "Nige" : style;
-      return ctx.veterans().list.filter((v) => v && v.self && +v.cid !== +aceCid).map((v) => ({ v, fit: GP.vetFit(v, st, family) }))
-        .filter((y) => y.fit.self.length + y.fit.line.length > 0).sort((a, b) => b.fit.score - a.fit.score).slice(0, GENERAL_POOL);
+      const whites = (f) => f.self.reduce((n, w) => n + GP.WEIGHT[w.tier] * w.stars / 3, 0) + f.line.reduce((n, w) => n + GP.WEIGHT[w.tier] * w.stars / 6, 0);
+      return ctx.veterans().list.filter((v) => v && v.self && +v.cid !== +aceCid).map((v) => { const fit = GP.vetFit(v, st, family); return { v, fit, whites: whites(fit) }; })
+        .filter((y) => y.whites > 0).sort((a, b) => b.whites - a.whites || b.fit.score - a.fit.score).slice(0, GENERAL_POOL);
     }
     let labMemo = null;
     function labResult(c) {
@@ -1175,7 +1176,7 @@
       if (labMemo && labMemo.key === key) return labMemo;
       const plan = list.length && vets.length ? CP.labPlan(list, vets, n) : { picks: [], top: [], counted: 0 };
       // Each ace on her own: all the reports spent on her family.
-      const each = list.map((a) => CP.labPlan([a], vets, n));
+      const each = list.map((a) => CP.labPlan([Object.assign({}, a, { order: a.pool ? a.pool.map((y) => y.v.id) : null })], vets, n));
       labMemo = { key, n, list, missing, plan, each };
       return labMemo;
     }
@@ -1205,7 +1206,7 @@
       }).join("");
       const team = L.list.length > 1 ? `<details data-cmp-open="lab-team"${opened["lab-team"] ? " open" : ""}><summary class="mini">Spread over the whole team</summary>${L.plan.picks.length ? table(L.plan, true) : `<p class="mini">No raise changes these aces' best families.</p>`}<p class="mini">The reports that add the most over every ace together (each ace counts the same).</p></details>` : "";
       return head + each + (L.list.length ? `<p class="mini cmp-lab-out">${advice}</p>` : "") + team
-        + `<p class="mini cmp-lab-out"><b>Your coming CMs:</b> each ace's family as Find Parent 1 planned it (Parent 1, her parents, Parent 2). Grandparents only: a report counts what it adds to her family with the raised veteran as the new Parent 1's parent (the ace's grandparent), and only your ${GENERAL_POOL} best general grandparents for her running style can get one (uma.guide's general parent skills for it, as in General grandparents); two or three reports on one veteran count together when one alone can't beat the plan.${L.missing.length ? ` Not in yet: ${L.missing.map((m) => esc(tName(m.t) + " · " + ctx.cupLabel(m.q) + " (" + (m.why || "no Find Parent 1") + ")")).join(", ")}.` : ""} After the event, import your veterans again so the site sees the new stars.</p>`;
+        + `<p class="mini cmp-lab-out"><b>Your coming CMs:</b> each ace's family as Find Parent 1 planned it (Parent 1, her parents, Parent 2). Grandparents only: a report counts what it adds to her family with the raised veteran as the new Parent 1's parent (the ace's grandparent), and only your ${GENERAL_POOL} best general grandparents for her running style can get one, most white sparks first (uma.guide's general parent skills for it, as in General grandparents): the one with the most gets the reports, on the raises that cup needs most, before the next one gets any; two or three reports on one veteran count together when one alone can't beat the plan.${L.missing.length ? ` Not in yet: ${L.missing.map((m) => esc(tName(m.t) + " · " + ctx.cupLabel(m.q) + " (" + (m.why || "no Find Parent 1") + ")")).join(", ")}.` : ""} After the event, import your veterans again so the site sees the new stars.</p>`;
     }
 
     // ⑤ The ace's family affinity: the minimum, or what's missing.
