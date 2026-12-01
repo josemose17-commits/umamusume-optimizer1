@@ -151,7 +151,19 @@
       if ((await race(mid * step)).hits >= goal) hi = mid; else lo = mid + 1;
     }
     const hits = (await race(lo * step)).hits;
-    return hits >= goal ? { ...output, need: lo * step, hits } : { ...output, need: null, top: (await race(high)).hits };
+    if (hits < goal) return { ...output, need: null, top: (await race(high)).hits };
+    // The other end of her stamina range (stat-ranges.js): a full spurt in 95% of races and in
+    // every race, the one not asked for searched within RANGE_STEPS of the need (null past it).
+    const RANGE_STEPS = 16;
+    const find = async (g, a, b) => {
+      if ((await race(b * step)).hits < g) return null;
+      while (a < b) { const mid = Math.floor((a + b) / 2); if ((await race(mid * step)).hits >= g) b = mid; else a = mid + 1; }
+      return b * step;
+    };
+    const range = share === 1
+      ? [await find(Math.ceil(samples * 0.95 - 1e-9), Math.max(1, lo - RANGE_STEPS), lo), lo * step]
+      : [lo * step, await find(samples, lo, Math.min(high / step, lo + RANGE_STEPS))];
+    return { ...output, need: lo * step, hits, range };
   }
 
   // Share links contain gzipped JSON in the fragment. Keep only the race inputs needed
