@@ -2646,11 +2646,17 @@
     return (countCache[key] = ok);
   }
   const countFits = (pid, id, style) => { const ok = fieldCountOk(pid, String(id)); return ok === true || ok[["Nige", "Senkou", "Sasi", "Oikomi"].indexOf(baseStyle(style))]; };
-  function skillRows(pid, style, field = false) {
+  // keepScenario: the Skill optimizer keeps scenario skills (scenario-skills.js); the deck builder
+  // and Parents leave them out (no card hints them, no spark passes them down).
+  const SCEN_SKILL = window.UmaScenarioSkills || { is: () => false };
+  let cardSkillIds = null;
+  // Only cards out on Global count: a scenario skill only a JP card gives is still scenario-only here.
+  const cardSkills = () => cardSkillIds || (cardSkillIds = new Set(D.DATA.supports.filter((x) => D.onGlobal(x, TODAY)).flatMap((x) => [].concat(x.hs || [], x.es || []).map(String))));
+  function skillRows(pid, style, field = false, keepScenario = false) {
     const pos = positionsFor(presetById(pid));
     const PR = window.UmaParentRelevance;
     // Field values already raced her in a pack: no position rules on top.
-    const rows0 = chartRows(pid, style, field), rows = rows0.filter((r) => countFits(pid, r.id, style));
+    const rows0 = chartRows(pid, style, field), rows = rows0.filter((r) => countFits(pid, r.id, style) && (keepScenario || !SCEN_SKILL.is(r.id, cardSkills())));
     if (rows0.fieldBased) { rows.fieldBased = true; return rows; }
     // A rival-ahead skill for a Front Runner fighting for the lead counts at that share.
     return rows.filter((r) => PR.positionFits(pos, r.id, style)).map((r) => { const k = PR.aheadScale(pos, r.id, style); return k < 1 ? Object.assign({}, r, { L: r.L * k, mean: r.mean == null ? null : r.mean * k, sd: r.sd == null ? null : r.sd * k, ahead: k }) : r; });
@@ -2683,10 +2689,10 @@
     return k < 1 ? `needs a rival ahead: counted at ${Math.round(k * 100)}%` : "";
   }
 
-  function skillMap(pid, style, field = false) {
+  function skillMap(pid, style, field = false, keepScenario = false) {
     const map = {};
     const costs = {};
-    skillRows(pid, style, field).forEach((r) => { map[r.id] = r.L; costs[r.id] = skillInfo(r.id)[1]; });
+    skillRows(pid, style, field, keepScenario).forEach((r) => { map[r.id] = r.L; costs[r.id] = skillInfo(r.id)[1]; });
     const heal = healValues(pid, style);
     if (heal) Object.entries(heal).forEach(([id, h]) => { if (map[id] == null || h.L > map[id]) map[id] = h.L; });
     return { map, costs };
@@ -5732,7 +5738,7 @@
   // A rival's skills: the best chart picks for her style that this cup has (no debuffs), at hint
   // Lv2, within about the SP a finished uma has.
   function rivalSkills(p, style, sp, table) {
-    const vals = skillMap(p.id, style).map;
+    const vals = skillMap(p.id, style, false, true).map;
     const ids = Object.keys(vals).filter((id) => vals[id] > 0 && released(id, p) && table[id] && !(window.UmaDebuffs && window.UmaDebuffs[id])).sort((a, c) => vals[c] - vals[a]).slice(0, 16);
     return SO.quickPlan({ skills: ids.map((id) => ({ id, hint: 2 })), values: vals, sp, fast: false }).selected.map((x) => x.id);
   }
@@ -5745,7 +5751,7 @@
       .sort((a, c) => heal(c) - heal(a));
     const picked = SO.quickPlan({ skills: ids.slice(0, 8).map((id) => ({ id, hint: 2 })), values: Object.fromEntries(ids.map((id) => [id, heal(id) / 100])), sp: Math.round(sp * 0.45), fast: false }).selected.map((x) => x.id);
     const fams = new Set(picked.map((id) => (window.UmaSkillBudget.DATA.skills[id] || [id])[0]));
-    const vals = skillMap(p.id, style).map;
+    const vals = skillMap(p.id, style, false, true).map;
     const rest = Object.keys(vals).filter((id) => vals[id] > 0 && released(id, p) && table[id] && !(window.UmaDebuffs && window.UmaDebuffs[id]) && !fams.has((window.UmaSkillBudget.DATA.skills[id] || [id])[0])).sort((a, c) => vals[c] - vals[a]).slice(0, 14);
     const spent = picked.reduce((n, id) => n + (SO.price(id, 2, false) || 0), 0);
     return picked.concat(SO.quickPlan({ skills: rest.map((id) => ({ id, hint: 2 })), values: vals, sp: sp - spent, fast: false }).selected.map((x) => x.id));
@@ -5754,7 +5760,7 @@
   function teammate(code, p) {
     const t2 = SO.decode(code);
     if (!t2 || SO.STATS.some((s) => !(+t2.stats[s] > 0))) return null;
-    const tr = soTrainee(t2), vals = skillMap(p.id, t2.style).map;
+    const tr = soTrainee(t2), vals = skillMap(p.id, t2.style, false, true).map;
     const have = t2.skills.filter((x) => x.have).map((x) => x.id);
     const buy = t2.sp === "" ? [] : SO.quickPlan({ skills: t2.skills, values: vals, sp: +t2.sp, fast: t2.fast }).selected.map((x) => x.id);
     return { style: t2.style, stats: Object.fromEntries(SO.STATS.map((s) => [s, +t2.stats[s]])), apt: soApt(t2, p), mood: +t2.mood,
@@ -5864,7 +5870,7 @@
   // Risk-adjusted chart values (mean + k x sd) for the skills with a spread; null when this cup
   // has none yet.
   function soRisk(p, style, values, k) {
-    const rows = skillRows(p.id, style), out = Object.assign({}, values);
+    const rows = skillRows(p.id, style, false, true), out = Object.assign({}, values);
     let n = 0;
     rows.forEach((r) => {
       if (r.sd == null || r.mean == null || values[r.id] == null) return;
@@ -5884,7 +5890,7 @@
   // Mean lengths per skill (the chart's mean, scaled as her median was), for spending the rest.
   function soMeans(p, style, values) {
     const out = {};
-    skillRows(p.id, style).forEach((r) => {
+    skillRows(p.id, style, false, true).forEach((r) => {
       const med = r.L, adj = values[r.id], k = med > 0 && Number.isFinite(adj) ? adj / med : 1;
       out[r.id] = (r.mean != null ? r.mean : med) * k;
     });
@@ -5925,7 +5931,7 @@
     const b = soBuild(), p = presetById(b.cup), t = soTrainee(b);
     loadSkillValues(p.id);
     const loaded = typeof svCache[p.id] === "object";
-    const adj = soAdjust(p, b, loaded ? skillMap(p.id, b.style).map : {}), values = adj.values;
+    const adj = soAdjust(p, b, loaded ? skillMap(p.id, b.style, false, true).map : {}), values = adj.values;
     const names = soCupNames(p), apt = soApt(b, p);
     let quick = null;
     const spec = soSpec(b, p);
@@ -6046,7 +6052,7 @@
       const apt = soApt(b, p), own = t ? (t.us || []).map(String).filter((id) => catalog.skills[id]) : [];
       const learned = [...new Set(own.concat(b.skills.filter((x) => x.have).map((x) => x.id)))];
       const available = b.skills.filter((x) => !x.have).map((x) => x.id), hints = Object.fromEntries(b.skills.map((x) => [x.id, x.hint]));
-      const values = skillMap(p.id, b.style).map;
+      const values = skillMap(p.id, b.style, false, true).map;
       const input = { outfitId: t ? String(t.id) : "", starCount: t ? t.r : 3, uniqueLv: +b.uniqueLv, mood: +b.mood, strategy: b.style,
         speed: +b.stats.speed, stamina: +b.stats.stamina, power: +b.stats.power, guts: +b.stats.guts, wisdom: +b.stats.wisdom,
         distanceAptitude: apt[0], surfaceAptitude: apt[1], strategyAptitude: apt[2], aptitudes: t ? t.apt.slice(2, 6).concat(t.apt.slice(0, 2), t.apt.slice(6, 10)) : Array(10).fill("A") };
