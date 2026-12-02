@@ -3114,6 +3114,10 @@
     j.optRun = { f: 0 };
     renderCM();
     let key = optKey(host);
+    // Picking another deck from the comparison redoes her skill check (runRaceSkills), which
+    // changes c.raceSkills and so the key: a later pick only needs the rest to be unchanged.
+    const pickKey = () => optKey(host, { raceSkills: null });
+    const searchPickKey = pickKey();
     const settings = optKey(host, null, false);
     const tg = cmTargets(c);
     let stamina = null;
@@ -3241,7 +3245,8 @@
               j.useMakeup = (k) => {
                 const f = out.finals[k];
                 if (!f) return;
-                if (key !== optKey(host) || cm(host) !== saved) { flash("Settings or cards changed since this search. Press Find my best deck again."); return; }
+                if (searchPickKey !== pickKey() || cm(host) !== saved) { flash("Settings or cards changed since this search. Press Find my best deck again."); return; }
+                key = optKey(host);
                 done(T.describeDeck(optsFor(f.makeupComp, f.makeupLocked), f.cards, pool, bp), optsFor(f.makeupComp, f.makeupLocked), f);
               };
               done(T.describeDeck(optsFor(out.comp, out.locked), out.fit.cards, pool, bp), optsFor(out.comp, out.locked), out.fit);
