@@ -129,6 +129,9 @@
     const targetsOf = (d) => { const t = {}; ["speed", "stamina", "power", "guts", "wit"].forEach((x) => { if (d.targets[x] > 0) t[x] = +d.targets[x]; }); return Object.keys(t).length ? t : null; };
     const settings = (d, keep) => ({ comp: d.comp, borrow: d.borrow, skillW: d.skillW, must: d.must, exclude: d.exclude, targets: targetsOf(d), rankGoal: d.rankGoal || "",
       locked: [...new Set((d.locked || []).concat(keep.filter((x) => !x.borrowed).map((x) => x.id)))], friend: (keep.find((x) => x.borrowed) || {}).id || null });
+    // The plans to look for a trained parent by: every new parent planned for this ace (the latest
+    // last), and the veteran you said you trained, if any.
+    const plansOf = (prefs) => [].concat(prefs.plans || [], prefs.plan ? [prefs.plan] : [], prefs.trainedId != null ? [{ id: prefs.trainedId }] : []);
     // How you build Parent 1: "B" a new parent for each ace from your veteran and a borrowed
     // grandparent (the default: you train one Parent 1 per ace), "L" least training (your veteran
     // unless a new parent is NEW_MARGIN better), "A" always your veteran as Parent 1.
@@ -276,7 +279,7 @@
       const rentalFirst = firstRental ? { r: firstRental, from: inTable ? "table" : "pasted", of: pasted.length } : null;
       const vets = CP.rankVets(x, vetsAll, firstRental);
       // The new parent you planned, trained and imported: she's Parent 1 now, with her real sparks.
-      const made = prefs.setup !== "A" ? CP.trainedParent(prefs.plan, vetsAll) : null;
+      const made = prefs.setup !== "A" ? CP.trainedParent(plansOf(prefs), vetsAll) : null;
       const trained = made && prefs.useTrained !== false ? CP.rankVets(x, [made])[0] || null : null;
       let fresh = [];
       if (prefs.setup !== "A" && !trained) {
@@ -327,7 +330,10 @@
       // Remember the parent you'll train (and when), so a later import finds her.
       if (useFresh) {
         const plan = prefs.plan, vet = train.f.parents[0].cid;
-        prefs.plan = { tid: train.f.t.id, vet, at: plan && +plan.tid === +train.f.t.id && +plan.vet === +vet && plan.at ? plan.at : new Date().toISOString() };
+        const gpPick = (prefs.picks[train.f.t.id] || {}).gp, gp = gpPick && trainee(gpPick.tid) ? trainee(gpPick.tid).cid : null;
+        prefs.plan = { tid: train.f.t.id, vet, gp, at: plan && +plan.tid === +train.f.t.id && +plan.vet === +vet && plan.at ? plan.at : new Date().toISOString() };
+        // Every plan made for her stays recognisable: training an earlier one still counts.
+        prefs.plans = (prefs.plans || []).filter((q) => !(+q.tid === +prefs.plan.tid && +q.vet === +prefs.plan.vet)).concat(prefs.plan).slice(-8);
       }
       // Your own pick (the family table) when your best veteran beats her by 3% or more.
       const bestVet = vets[0] || null, userPick = !!(selected && selected.cid && !selected.planned);
@@ -836,7 +842,7 @@
       if (!pick) return setup + `<p class="mini">${r.setup !== "A" ? "No uma in My umas fits. Tick more in the Trainees tab." : "Import your veterans below."}</p>`;
       let out;
       const keptNote = r.kept ? `<p class="mini cmp-lab-out"><b>Least training:</b> your veteran is Parent 1, no new parent to train. The best new one (${esc(tName(r.kept.t))}) would add ${r.kept.by > 0 ? Math.round(r.kept.by * 100) + "% more" : "nothing more"}, under ${Math.round(NEW_MARGIN * 100)}%.</p>` : "";
-      const made = prefs.setup !== "A" && !r.trained ? CP.trainedParent(prefs.plan, ctx.veterans().list) : null;
+      const made = prefs.setup !== "A" && !r.trained ? CP.trainedParent(plansOf(prefs), ctx.veterans().list) : null;
       if (r.trained) {
         const v = pick.v, ps = (v.parents || []).filter(Boolean).map((m) => esc(ctx.charName(m.cid)));
         out = `<p class="ok"><b>✓ Parent 1 is trained:</b> your veteran <b>${esc(vetName(v))}</b>${v.at ? ` (imported, made ${esc(String(v.at).slice(0, 10))})` : ""}${ps.length ? `, her parents ${ps.join(" + ")}` : ""}.</p>
@@ -847,6 +853,13 @@
       if (made && prefs.useTrained === false) out = `<p class="mini">You trained ${esc(vetName(made))}. <button type="button" class="linkish" data-cmp-trained="yes">Use her as Parent 1</button></p>`;
       else if (made) out = `<p class="mini warn">Your trained ${esc(vetName(made))} is imported: press Find again to use her.</p>`;
       else out = "";
+      // A backstop: you trained her but the site didn't spot her. Your newest veterans first (not
+      // the ace's character).
+      if (!made && prefs.setup !== "A") {
+        const when = (v) => Date.parse(String(v.at || "").replace(" ", "T")) || 0;
+        const recent = ctx.veterans().list.filter((v) => +v.cid !== +r.t.cid).sort((x, y) => when(y) - when(x)).slice(0, 30);
+        if (recent.length) out += `<div class="row-wrap"><label class="field grow"><span>Already trained her Parent 1?</span><select data-cmp-trained-pick><option value="">Pick her from your veterans…</option>${recent.map((v) => `<option value="${esc(String(v.id))}">${esc(vetName(v))}${v.at ? " · " + esc(String(v.at).slice(0, 10)) : ""}</option>`).join("")}</select></label></div>`;
+      }
       if (r.useFresh) {
         // Your veterans for her, best first (never her character or the ace's); the ones the
         // ranking skipped (a weaker one of the same character) follow by name.
@@ -1507,7 +1520,7 @@
     function afterImport() {
       const c = st(), a = current(c), d = a && deckOf(c, a), prefs = d && freshOf(d);
       const r = a && found.get(keyOf(c, a));
-      if (prefs && prefs.setup !== "A" && prefs.useTrained !== false && d.cards && d.cards.length && !(r && r.trained) && CP.trainedParent(prefs.plan, ctx.veterans().list)) { ctx.gotoParents("p1"); findParents(); }
+      if (prefs && prefs.setup !== "A" && prefs.useTrained !== false && d.cards && d.cards.length && !(r && r.trained) && CP.trainedParent(plansOf(prefs), ctx.veterans().list)) { ctx.gotoParents("p1"); findParents(); }
       else ctx.rerender();
     }
 
@@ -1522,7 +1535,7 @@
       if (jumpTo) { jump(jumpTo.dataset.cmpJump); return true; }
       if (t.closest("#cmpParents")) { findParents(); return true; }
       const tr = t.closest("[data-cmp-trained]");
-      if (tr && a) { freshOf(deckOf(c, a)).useTrained = tr.dataset.cmpTrained === "yes"; ctx.save(); findParents(); return true; }
+      if (tr && a) { const pr = freshOf(deckOf(c, a)); pr.useTrained = tr.dataset.cmpTrained === "yes"; if (!pr.useTrained) delete pr.trainedId; ctx.save(); findParents(); return true; }
       const choose = t.closest("[data-cmp-p1]");
       if (choose && a) {
         const r = found.get(keyOf(c, a)), [kind, id] = choose.dataset.cmpP1.split("|");
@@ -1643,6 +1656,7 @@
       }
       if (ds.tmFixed != null) { const x = maker(c).pool[+ds.tmFixed]; if (x) x.fixed = t.checked; ctx.save(); ctx.rerender(); return true; }
       if (t.id === "cmpCup") { c.cup = t.value; editAce = null; ctx.save(); ctx.rerender(); return true; }
+      if (ds.cmpTrainedPick != null && a) { if (t.value) { const pr = freshOf(deckOf(c, a)); pr.trainedId = t.value; pr.useTrained = true; ctx.save(); findParents(); } return true; }
       if (ds.cmpFavAdd != null) { if (t.value) { c.favs = [...new Set((c.favs || []).concat(+t.value))]; ctx.save(); ctx.rerender(); } return true; }
       if (t.id === "cmpLabN") { c.labReports = t.value === "" ? "" : Math.max(0, Math.min(9, Math.round(+t.value) || 0)); ctx.save(); ctx.rerender(); return true; }
       if (t.id === "cmpVetsFile") {

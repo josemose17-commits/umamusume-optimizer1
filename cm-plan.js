@@ -504,10 +504,22 @@
     // once you've trained her and imported her: a veteran of that version made after the plan,
     // or one with that veteran as a parent. The newest such one, or null.
     function trainedParent(plan, vets) {
-      if (!plan || !plan.tid) return null;
-      const t0 = Date.parse(plan.at || "") || 0, when = (v) => Date.parse(String(v.at || "").replace(" ", "T")) || 0;
-      return (vets || []).filter((v) => +v.tid === +plan.tid && ((t0 && when(v) >= t0) || (v.parents || []).some((m) => m && plan.vet != null && +m.cid === +plan.vet)))
-        .sort((a, b) => when(b) - when(a))[0] || null;
+      // plan: one plan or a list of the plans made for this ace ({ tid, vet: her veteran's
+      // character, gp: the borrowed grandparent's character, at, id: a veteran you picked by hand }).
+      // A match is any outfit of the planned character, made after that plan, or with her planned
+      // veteran or borrowed grandparent as a parent. The newest match wins.
+      const plans = (Array.isArray(plan) ? plan : [plan]).filter((p) => p && (p.tid || p.id != null));
+      if (!plans.length) return null;
+      const manual = plans.find((p) => p.id != null);
+      if (manual) { const v = (vets || []).find((y) => String(y.id) === String(manual.id)); if (v) return v; }
+      const when = (v) => Date.parse(String(v.at || "").replace(" ", "T")) || 0;
+      const fits = (v) => plans.some((p) => {
+        const t = p.tid ? trainee(p.tid) : null, cid = t ? +t.cid : null;
+        if (!(cid != null ? +v.cid === cid : +v.tid === +p.tid)) return false;
+        const t0 = Date.parse(p.at || "") || 0, ps = (v.parents || []).filter(Boolean).map((m) => +m.cid);
+        return (t0 && when(v) >= t0) || (p.vet != null && ps.includes(+p.vet)) || (p.gp != null && ps.includes(+p.gp));
+      });
+      return (vets || []).filter(fits).sort((a, b) => when(b) - when(a))[0] || null;
     }
     // Is your best veteran good enough? A fresh one is worth training when she'd beat it by MARGIN.
     const freshWins = (vet, fresh) => !!fresh && (!vet || fresh.value > vet.value * (1 + MARGIN));
