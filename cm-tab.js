@@ -129,17 +129,17 @@
     const targetsOf = (d) => { const t = {}; ["speed", "stamina", "power", "guts", "wit"].forEach((x) => { if (d.targets[x] > 0) t[x] = +d.targets[x]; }); return Object.keys(t).length ? t : null; };
     const settings = (d, keep) => ({ comp: d.comp, borrow: d.borrow, skillW: d.skillW, must: d.must, exclude: d.exclude, targets: targetsOf(d), rankGoal: d.rankGoal || "",
       locked: [...new Set((d.locked || []).concat(keep.filter((x) => !x.borrowed).map((x) => x.id)))], friend: (keep.find((x) => x.borrowed) || {}).id || null });
-    // How you build Parent 1: "L" least training (the default: your veteran, unless a new parent
-    // is NEW_MARGIN better), "B" always a new parent from your veteran and a borrowed grandparent,
-    // "A" always your veteran as Parent 1.
+    // How you build Parent 1: "B" a new parent for each ace from your veteran and a borrowed
+    // grandparent (the default: you train one Parent 1 per ace), "L" least training (your veteran
+    // unless a new parent is NEW_MARGIN better), "A" always your veteran as Parent 1.
     function freshOf(d) {
-      if (!d.fresh) d.fresh = { setup: "L", picks: {}, v5: true };
+      if (!d.fresh) d.fresh = { setup: "B", picks: {}, v5: true, v6: true };
       const f = d.fresh;
       f.picks = f.picks || {};
-      // L (least training, the default): your veteran is Parent 1 unless a new one would beat her
-      // by NEW_MARGIN; B: always a new one; A: always your veteran. v5: B became L once.
-      if (!f.v5) { if (f.setup !== "A") f.setup = "L"; f.v5 = true; }
-      if (f.setup !== "A" && f.setup !== "B") f.setup = "L";
+      // B (the default): a new Parent 1 for each ace; L: least training; A: always your veteran.
+      // v6: you train one Parent 1 per ace, so least training (v5's default) went back to B once.
+      if (!f.v6) { if (f.setup !== "A") f.setup = "B"; f.v5 = f.v6 = true; }
+      if (f.setup !== "A" && f.setup !== "L") f.setup = "B";
       f.parentMode = "rental";
       f.rental = prefsOf(f.rental);
       return f;
@@ -253,7 +253,7 @@
       return `<section class="panel cmp-cup-plan"><div class="row-wrap"><h3>This cup's plan</h3><button type="button" class="btn" id="cmpPlanCup"${running ? " disabled" : ""}>${running ? "Planning…" : "Plan the whole cup"}</button>${prog}</div>
         <div class="table-wrap"><table class="plan"><thead><tr><th>Ace</th><th>Deck</th><th>Parent 1</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
         ${last ? `<p class="mini warn">${last}${cupRun.stopped ? ` · stopped: ${esc(cupRun.stopped)}` : ""}</p>` : cupRun && cupRun.stopped && cupRun.cup === c.cup ? `<p class="mini warn">Stopped: ${esc(cupRun.stopped)}.</p>` : ""}
-        <p class="mini">One press finds each ace's best deck, then her Parent 1 (least training by default: your veteran unless a new parent is ${Math.round(NEW_MARGIN * 100)}%+ better), one ace after another; it takes a few minutes per ace. Leave this page open; you can read other pages meanwhile, but don't change the cup or the ace until it's done. Results are saved per ace.</p></section>`;
+        <p class="mini">One press finds each ace's best deck, then her Parent 1 (a new one to train for each ace, from your veteran and a borrowed grandparent, unless you set her to least training or your veteran in Parents), one ace after another; it takes a few minutes per ace. Leave this page open; you can read other pages meanwhile, but don't change the cup or the ace until it's done. Results are saved per ace.</p></section>`;
     }
 
     // Best first, among families that can reach the affinity minimum (all, when none can).
@@ -828,7 +828,7 @@
       if (r && r.allVets) lastVets = r.allVets;
       const prefs = freshOf(d), v = view(c, a), has = d.cards && d.cards.length;
       const stale = r && ((v && r.sig !== v.sig) || r.inputs !== inputsKey(c));
-      const setup = `<div class="row-wrap"><label class="field"><span>Parent 1</span><select data-cmp-setup><option value="L"${prefs.setup === "L" ? " selected" : ""}>Least training: my veteran, unless a new one is ${Math.round(NEW_MARGIN * 100)}%+ better</option><option value="B"${prefs.setup === "B" ? " selected" : ""}>Train a new one: my veteran + a borrowed grandparent</option><option value="A"${prefs.setup === "A" ? " selected" : ""}>My veteran is Parent 1</option></select></label>
+      const setup = `<div class="row-wrap"><label class="field"><span>Parent 1</span><select data-cmp-setup><option value="B"${prefs.setup === "B" ? " selected" : ""}>Train a new one: my veteran + a borrowed grandparent</option><option value="L"${prefs.setup === "L" ? " selected" : ""}>Least training: my veteran, unless a new one is ${Math.round(NEW_MARGIN * 100)}%+ better</option><option value="A"${prefs.setup === "A" ? " selected" : ""}>My veteran is Parent 1</option></select></label>
         ${prefs.setup !== "A" ? `<label class="chip-toggle" title="Only suggest new parents with A or better in the ace's running style. Off: any of your umas, ranked by what she gives the ace."><input type="checkbox" data-cmp-stylematch${prefs.styleMatch ? " checked" : ""}> Only ${STYLE_NAME[styleOf(a)]}s (A or better)</label>` : ""}
         <button type="button" class="btn" id="cmpParents"${job || !has ? " disabled" : ""}>${r ? "Find again" : "Find Parent 1"}</button>${!has ? `<span class="mini">Build her deck in <button type="button" class="linkish" data-goto-tab="cm">CM &amp; decks</button> first.</span>` : ""}${stale ? `<span class="mini warn">Something changed; find again.</span>` : r && r.at ? `<span class="mini">Found ${esc(when(r.at))} · saved for this ace</span>` : ""}</div>`;
       if (!r) return setup;
