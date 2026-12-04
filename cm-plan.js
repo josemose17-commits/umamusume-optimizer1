@@ -507,19 +507,23 @@
       // plan: one plan or a list of the plans made for this ace ({ tid, vet: her veteran's
       // character, gp: the borrowed grandparent's character, at, id: a veteran you picked by hand }).
       // A match is any outfit of the planned character, made after that plan, or with her planned
-      // veteran or borrowed grandparent as a parent. The newest match wins.
+      // veteran or borrowed grandparent as a parent. One with the borrowed grandparent you entered
+      // as her parent wins, then the newest.
       const plans = (Array.isArray(plan) ? plan : [plan]).filter((p) => p && (p.tid || p.id != null));
       if (!plans.length) return null;
       const manual = plans.find((p) => p.id != null);
       if (manual) { const v = (vets || []).find((y) => String(y.id) === String(manual.id)); if (v) return v; }
       const when = (v) => Date.parse(String(v.at || "").replace(" ", "T")) || 0;
-      const fits = (v) => plans.some((p) => {
+      // How strongly v matches: 0 no, 1 by date or her planned veteran, 2 her borrowed grandparent.
+      const strength = (v) => plans.reduce((best, p) => {
         const t = p.tid ? trainee(p.tid) : null, cid = t ? +t.cid : null;
-        if (!(cid != null ? +v.cid === cid : +v.tid === +p.tid)) return false;
+        if (!(cid != null ? +v.cid === cid : +v.tid === +p.tid)) return best;
         const t0 = Date.parse(p.at || "") || 0, ps = (v.parents || []).filter(Boolean).map((m) => +m.cid);
-        return (t0 && when(v) >= t0) || (p.vet != null && ps.includes(+p.vet)) || (p.gp != null && ps.includes(+p.gp));
-      });
-      return (vets || []).filter(fits).sort((a, b) => when(b) - when(a))[0] || null;
+        const s = p.gp != null && ps.includes(+p.gp) ? 2 : (p.vet != null && ps.includes(+p.vet)) || (t0 && when(v) >= t0) ? 1 : 0;
+        return Math.max(best, s);
+      }, 0);
+      return (vets || []).map((v) => ({ v, s: strength(v) })).filter((m) => m.s > 0)
+        .sort((a, b) => b.s - a.s || when(b.v) - when(a.v)).map((m) => m.v)[0] || null;
     }
     // Is your best veteran good enough? A fresh one is worth training when she'd beat it by MARGIN.
     const freshWins = (vet, fresh) => !!fresh && (!vet || fresh.value > vet.value * (1 + MARGIN));
