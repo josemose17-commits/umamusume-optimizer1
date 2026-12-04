@@ -754,3 +754,16 @@ test("Tachyon's lab: with an order, the first veteran in it gets the reports bef
     assert.equal(r.picks[0].v.id, order.find((id) => helps.has(id)), "the first in the order with a raise that helps, whatever the other's raise");
   });
 });
+
+test("the Parent 1 you trained is found: any plan made for her, any outfit, her borrowed grandparent, or your pick", () => {
+  const her = uniq[2], other = glob.find((t) => t.cid === her.cid && t.id !== her.id) || her, gp = uniq[7], mine = uniq[3];
+  const plan1 = { tid: her.id, vet: mine.cid, at: "2026-12-01T10:00:00Z" };
+  const plan2 = { tid: uniq[4].id, vet: mine.cid, gp: gp.cid, at: "2026-12-03T10:00:00Z" };
+  const old = Object.assign(vet(her, []), { at: "2026-11-20 09:00:00" });
+  const trained = Object.assign(vet(other, [], { parents: [mine, gp] }), { at: "2026-12-02 12:00:00" });
+  assert.equal(plan.trainedParent([plan1, plan2], [old, trained]).id, trained.id, "an earlier plan still counts, and another outfit of her character");
+  assert.equal(plan.trainedParent(plan2, [old, trained]), null, "only the latest plan: a different uma");
+  const viaGp = Object.assign(vet(uniq[4], [], { parents: [uniq[8], gp] }), { at: "" });
+  assert.equal(plan.trainedParent(plan2, [viaGp]).id, viaGp.id, "her borrowed grandparent as her parent");
+  assert.equal(plan.trainedParent([plan2, { id: old.id }], [old, trained]).id, old.id, "the one you picked by hand");
+});
