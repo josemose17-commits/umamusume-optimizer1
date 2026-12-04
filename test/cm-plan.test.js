@@ -766,4 +766,7 @@ test("the Parent 1 you trained is found: any plan made for her, any outfit, her 
   const viaGp = Object.assign(vet(uniq[4], [], { parents: [uniq[8], gp] }), { at: "" });
   assert.equal(plan.trainedParent(plan2, [viaGp]).id, viaGp.id, "her borrowed grandparent as her parent");
   assert.equal(plan.trainedParent([plan2, { id: old.id }], [old, trained]).id, old.id, "the one you picked by hand");
+  const withGp = Object.assign(vet(uniq[4], [], { parents: [mine, gp] }), { at: "2026-12-04 14:38:16" });
+  const withOther = Object.assign(vet(uniq[4], [], { parents: [mine, uniq[8]] }), { at: "2026-12-04 16:59:16" });
+  assert.equal(plan.trainedParent(plan2, [withGp, withOther]).id, withGp.id, "the one with the grandparent you entered beats a newer one with another rental");
 });
