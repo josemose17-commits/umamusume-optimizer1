@@ -861,7 +861,7 @@
           ${vetWhyHTML(ranked)}
           <p class="mini">Ranked by what she gives the ace (her sparks for the ace's race, each firing more with more affinity); when two are within 3%, the one that also helps the new parent's own training more comes first. A family under ${MIN_AFFINITY} affinity stays in the ranking, flagged. The ace's own character isn't offered: as the ace's grandparent she'd have 0 affinity with her.</p>
           ${searchHTML("Grandparent search", grandparentSearch(r, prefs.rental), "training", prefs.rental, `the grandparent you borrow for ${tName(pick.t)}`)}
-          ${gpHTML(r, prefs)}`;
+          ${gpHTML(r, prefs, grandparentSearch(r, prefs.rental))}`;
       } else {
         out += `<p><b>${pick.v.id === "manual" ? "Your parent" : "Your veteran"} ${esc(vetName(pick.v))}</b>${pick.v.score ? ` · rating ${fmtN(pick.v.score)}` : ""} · ${sparks(pick.v.self)} · score <b>${fmt(pick.s.value)}</b> · affinity <b>${affText(pick)}</b>.</p>`;
         if (r.beaten) out += `<p class="warn"><b>${esc(vetName(r.beaten.best.v))} beats your pick by ${fmt(r.beaten.by)}</b> (${fmt(r.beaten.best.value)} vs ${fmt(pick.value)}, ${Math.round(r.beaten.by / Math.max(0.01, pick.value) * 100)}% more for the ace). You chose ${esc(vetName(pick.v))} in the family table, so she stays until you switch. <button type="button" class="linkish" data-cmp-use-vet="${esc(String(r.beaten.best.v.id))}">Use ${esc(vetName(r.beaten.best.v))}</button></p>`;
@@ -968,8 +968,8 @@
       });
       return out;
     }
-    function gpHTML(r, prefs) {
-      const f = r.train.f, tid = f.t.id, g = (prefs.picks[tid] || {}).gp || null, attr = `data-cmp-gp="${tid}"`;
+    function gpHTML(r, prefs, search) {
+      const f = r.train.f, tid = f.t.id, pick = prefs.picks[tid] || {}, g = pick.gp || null, attr = `data-cmp-gp="${tid}"`;
       const using = f.rental && f.rental.friend === "gp-" + tid;
       const avoid = new Set([+f.t.cid, +f.parents[0].cid]);
       const glob = new Set(ctx.chars()), list = D.DATA.trainees.filter((t) => glob.has(t.cid) && !avoid.has(+t.cid)).sort((a, b) => a.n.localeCompare(b.n) || a.t.localeCompare(b.t));
@@ -995,7 +995,58 @@
           <p class="mini">uma.moe only answers lookups made with a key: sign in at <a href="https://uma.moe/settings" target="_blank" rel="noopener">uma.moe/settings</a> and create one under API Keys. It stays in this browser; the app sends it only to uma.moe.</p>`}`;
       return `<div class="cmp-gp"><h4>The grandparent you borrowed</h4>${look}
         <label class="field"><span>Her uma (from the uma.moe card)</span><select data-cmp-gp-field="tid" ${attr}><option value="">Pick her…</option>${list.map((t) => `<option value="${t.id}"${g && +g.tid === +t.id ? " selected" : ""}>${esc(t.n + " [" + t.t + "]")}</option>`).join("")}</select></label>
+        ${ownGpHTML(r, prefs, search, g, pick.noMatch)}
         ${body}${g ? '<p class="mini">Only her own sparks: her parents never reach the ace. Whites not listed here don\'t count for this race.</p>' : ""}</div>`;
+    }
+
+    // ---------- When no good grandparent can be borrowed ----------
+    // A borrowed grandparent is "tailored" when her own sparks carry GP_TOP_NEED of the search's
+    // top 3 whites (by family) and the pink it asks for. → { ok, missing: [white id], pink: label | null }.
+    const GP_TOP_NEED = 2;
+    function gpTailored(search, m) {
+      const meta = ctx.SB.DATA.skills, fam = (id) => String(meta[id] ? meta[id][0] : id);
+      const top = (search.whites || []).filter((w) => w.priority === 0);
+      const have = new Set(((m && m.white) || []).map((w) => fam(String(w[0]))));
+      const missing = top.filter((w) => !have.has(fam(String(w.id)))).map((w) => w.id);
+      const need = Math.min(GP_TOP_NEED, top.length);
+      const pinkOk = !search.pink || (((m && m.pink) || [])[0] === search.pink.i && ((m && m.pink) || [])[1] >= 1);
+      return { ok: top.length - missing.length >= need && pinkOk, missing, top, pink: pinkOk ? null : search.pink.label };
+    }
+    // Your own grandparent, when the one you borrowed falls short or nobody matched on uma.moe:
+    // one of your veterans who already carries it first, else a career to train: the uma with the
+    // most affinity with the new parent and the ace who can carry the pink, with a deck built to
+    // hint the whites.
+    const gpDeckCache = new Map();
+    function ownGpHTML(r, prefs, search, g, noMatch) {
+      const f = r.train.f, tid = f.t.id, attr = `data-cmp-gp="${tid}"`;
+      const check = g && g.tid ? gpTailored(search, g) : null;
+      const none = `<div class="row-wrap"><button type="button" class="linkish" data-cmp-gp-none ${attr}>${noMatch ? "Search uma.moe again (undo: nobody matched)" : "Nobody on uma.moe matched"}</button></div>`;
+      if (!(check && !check.ok) && !noMatch) return (check && check.ok ? `<p class="mini ok">✓ She carries what the search asks for.</p>` : "") + none;
+      const names = (ids) => ids.map((id) => esc(ctx.skillName(id))).join(", ");
+      const why = check && !check.ok ? `She doesn't carry ${[check.missing.length ? names(check.missing.slice(0, 3)) : "", check.pink ? `the ${esc(check.pink)} pink` : ""].filter(Boolean).join(" or ")}` : "Nobody matched on uma.moe";
+      const avoid = new Set([+r.x.ace.cid, +f.t.cid, +f.parents[0].cid]);
+      // A veteran of yours who already carries it.
+      const vet = ctx.veterans().list.filter((v) => v && v.self && !avoid.has(+v.cid)).map((v) => ({ v, c: gpTailored(search, v.self) }))
+        .filter((y) => y.c.ok).sort((a, b) => a.c.missing.length - b.c.missing.length)[0];
+      if (vet) return `<div class="cmp-own-gp"><p class="mini"><b>${why}: use your own grandparent instead.</b> Your <b>${esc(vetName(vet.v))}</b> already carries it (${esc(sparks(vet.v.self) || "")}).</p>
+        <div class="row-wrap"><button type="button" class="btn small" data-cmp-gp-vet="${vet.v.id}" ${attr}>Plan with ${esc(vetName(vet.v))} as the grandparent</button></div>${none}</div>`;
+      // A career to train: affinity with the new parent and the ace, her pink aptitude at A or S.
+      const pinkI = search.pink ? search.pink.i : null;
+      const cands = [...ctx.myUmas()].map(trainee).filter((t) => t && !avoid.has(+t.cid) && (pinkI == null || ["S", "A"].includes((t.apt || [])[pinkI])))
+        .map((t) => ({ t, aff: A.together(+r.x.ace.cid, +f.t.cid, +t.cid) })).sort((a, b) => b.aff - a.aff);
+      if (!cands.length) return `<div class="cmp-own-gp"><p class="mini"><b>${why}: train your own grandparent.</b> None of your umas can carry ${search.pink ? `the ${esc(search.pink.label)} pink (A or S)` : "it"}: tick more in the Trainees tab.</p>${none}</div>`;
+      const best = cands[0], p = cup(st()), style = r.style, ids = (search.whites || []).filter((w) => w.priority === 0).map((w) => w.id);
+      const key = [p.id, best.t.id, ids.join(",")].join("|");
+      let deck = gpDeckCache.get(key);
+      if (deck === undefined) {
+        try { deck = ctx.deck(p, style, best.t.id, PLAN_RACES, { parentTargets: Object.fromEntries(ids.map((id) => [id, 1])) }); } catch (e) { deck = null; }
+        gpDeckCache.set(key, deck);
+      }
+      const offered = deck && deck.offers ? ids.map((id) => `${esc(ctx.skillName(id))} <span class="mini">${Math.round(Math.min(1, deck.offers[id] || 0) * 100)}% hinted</span>`).join(" · ") : names(ids);
+      const cards = deck && deck.cards ? deck.cards.map((x) => esc(cardName(x.id))).join(", ") : "";
+      return `<div class="cmp-own-gp"><p class="mini"><b>${why}: train your own grandparent.</b> Train <b>${esc(tName(best.t))}</b> (most affinity with ${esc(tName(f.t))} and the ace${search.pink ? `, ${esc(search.pink.label)} ${esc((best.t.apt || [])[pinkI])}` : ""}) and have her learn ${names(ids)}.${cands[1] ? ` Next best: ${cands.slice(1, 3).map((y) => esc(tName(y.t))).join(", ")}.` : ""}</p>
+        ${cards ? `<p class="mini"><b>Her deck:</b> ${cards}. <b>Hints:</b> ${offered}.</p>` : ""}
+        <p class="mini">Each white she learns leaves a white spark about 20 to 40% of the time (gold skills more), so it can take a run or two. Once she's trained, import your veterans again: she's offered here as your own grandparent.</p>${none}</div>`;
     }
 
     // Her trainer ID → her uma.moe profile → the form (still yours to check and change).
@@ -1533,6 +1584,14 @@
       if (t.closest("[data-cmp-key-forget]")) { setKey(""); ctx.rerender(); return true; }
       const lk = t.closest("[data-cmp-gp-lookup]");
       if (lk && a) { const box = document.querySelector(`[data-cmp-gp-trainer="${lk.dataset.cmpGp}"]`); lookupGp(c, a, lk.dataset.cmpGp, box && box.value); return true; }
+      const gpNone = t.closest("[data-cmp-gp-none]");
+      if (gpNone && a) { const pr = freshOf(deckOf(c, a)), k = gpNone.dataset.cmpGp; pr.picks[k] = pr.picks[k] || {}; pr.picks[k].noMatch = !pr.picks[k].noMatch; ctx.save(); ctx.rerender(); return true; }
+      const gpVet = t.closest("[data-cmp-gp-vet]");
+      if (gpVet && a) {
+        const pr = freshOf(deckOf(c, a)), k = gpVet.dataset.cmpGp, v = ctx.veterans().list.find((y) => String(y.id) === gpVet.dataset.cmpGpVet);
+        if (v) { pr.picks[k] = Object.assign(pr.picks[k] || {}, { gp: { tid: v.tid, white: (v.self.white || []).map((w) => w.slice()), blue: (v.self.blue || [0, 0]).slice(), pink: (v.self.pink || [0, 0]).slice(), green: +v.self.green || 0, wins: (v.self.wins || []).slice(), own: v.id } }); pr.tid = +k; ctx.save(); findParents(); }
+        return true;
+      }
       const gpEl = t.closest("[data-cmp-gp]");
       if (gpEl && a && (t.closest("[data-cmp-gp-use]") || t.closest("[data-cmp-gp-clear]") || t.closest("[data-cmp-gp-white-del]"))) {
         const prefs = freshOf(deckOf(c, a)), tid = gpEl.dataset.cmpGp, pick = prefs.picks[tid] = prefs.picks[tid] || {};
