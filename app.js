@@ -3663,6 +3663,7 @@
     const none = `<section class="panel"><p class="mini">Add an ace to your team above to build her deck.</p></section>`;
     body.innerHTML = `<div class="cm cm-split" data-sub="${sub}">
       ${cmBar(p, c, plan.teamParts())}
+      ${plan.cupSummaryHTML ? plan.cupSummaryHTML() : ""}
       <nav class="subtabs" role="tablist" aria-label="CM &amp; decks">${tabs.map(([k, l]) => `<button type="button" role="tab" class="subtab" data-cm-sub="${k}" aria-selected="${sub === k}">${l}</button>`).join("")}</nav>
       ${pane("maker", plan.makerPaneHTML())}${pane("deck", c ? cmOptimizer(p, c, "cm") : none)}${pane("skills", c ? cmSkills(p, c, "cm") : none)}${pane("results", cmLogHTML(p))}
     </div>`;
@@ -4131,6 +4132,20 @@
       D, P, T, A: window.UmaAffinity, F: window.UmaFamily, PR, SB, SS: PR.SS,
       esc, flash, save, today: TODAY, state: () => state, saddles,
       startCareer: (o) => startAceCareer(o),
+      // Plan the whole cup (cm-tab.js): Find my best deck for the ace CM & decks has selected,
+      // resolved once it and her skill check end: true with a new result, false if it stopped.
+      runDeck: () => new Promise((resolve) => {
+        const j = deckJob("cm");
+        if (j.optRun) { resolve(false); return; }
+        const before = j.optResult;
+        runOptimizer("cm");
+        const jj = deckJob("cm");
+        const wait = setInterval(() => {
+          if (jj.optRun || jj.raceRunning) return;
+          clearInterval(wait);
+          resolve(!!jj.optResult && jj.optResult !== before);
+        }, 500);
+      }),
       chars: () => [...new Set(D.DATA.trainees.filter((t) => D.onGlobal(t)).map((t) => t.cid))],
       cupLabel: (p) => presetLabel(p),
       owned: () => owned, ownedCode: () => ownedCode(), myUmas: () => myUmas(),
@@ -4252,7 +4267,7 @@
       // search still stands (searching again for the new count could move the count again).
       keepDeckResult: () => { const j = deckJob("parents"), r = j && j.optResult; if (r && r.key !== optKey("parents") && r.key === optKey("parents", { itRaces: r.itRaces })) { r.key = optKey("parents"); r.racesFollowed = true; } },
       deckRun: () => { const j = deckJob("parents"); return j && j.optRun ? j.optRun.f || 0 : null; },
-      rerender: () => { if (deckTab() || state.tab === "data") renderTab(); },
+      rerender: () => { if (deckTab() || state.tab === "data" || state.tab === "veterans") renderTab(); },
     });
     return cmTab;
   }

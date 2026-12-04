@@ -11,6 +11,9 @@
   const STYLES = [["Nige", "Front"], ["Senkou", "Pace"], ["Sasi", "Late"], ["Oikomi", "End"]];
   const STYLE_LABEL = Object.assign(Object.fromEntries(STYLES), { Oonige: "Runaway" });
   const MAX_ACES = 3;
+  // Least training: a new Parent 1 is planned only when she'd add this much more than your best
+  // veteran as Parent 1 (cm-plan.js MARGIN).
+  const NEW_MARGIN = 0.1;
   // The ace's family must reach this affinity (both parents and their parents, as the game
   // shows it when you pick her parents). Families under it are not suggested.
   const MIN_AFFINITY = 250;
@@ -126,13 +129,17 @@
     const targetsOf = (d) => { const t = {}; ["speed", "stamina", "power", "guts", "wit"].forEach((x) => { if (d.targets[x] > 0) t[x] = +d.targets[x]; }); return Object.keys(t).length ? t : null; };
     const settings = (d, keep) => ({ comp: d.comp, borrow: d.borrow, skillW: d.skillW, must: d.must, exclude: d.exclude, targets: targetsOf(d), rankGoal: d.rankGoal || "",
       locked: [...new Set((d.locked || []).concat(keep.filter((x) => !x.borrowed).map((x) => x.id)))], friend: (keep.find((x) => x.borrowed) || {}).id || null });
-    // How you build Parent 1: "B" a new parent from your veteran and a borrowed grandparent
-    // (the default), "A" your veteran as Parent 1.
+    // How you build Parent 1: "L" least training (the default: your veteran, unless a new parent
+    // is NEW_MARGIN better), "B" always a new parent from your veteran and a borrowed grandparent,
+    // "A" always your veteran as Parent 1.
     function freshOf(d) {
-      if (!d.fresh) d.fresh = { setup: "B", picks: {} };
+      if (!d.fresh) d.fresh = { setup: "L", picks: {}, v5: true };
       const f = d.fresh;
       f.picks = f.picks || {};
-      if (f.setup !== "A") f.setup = "B";
+      // L (least training, the default): your veteran is Parent 1 unless a new one would beat her
+      // by NEW_MARGIN; B: always a new one; A: always your veteran. v5: B became L once.
+      if (!f.v5) { if (f.setup !== "A") f.setup = "L"; f.v5 = true; }
+      if (f.setup !== "A" && f.setup !== "B") f.setup = "L";
       f.parentMode = "rental";
       f.rental = prefsOf(f.rental);
       return f;
@@ -200,6 +207,55 @@
         ctx.save();
       });
     }
+    // ---------- Plan the whole cup ----------
+    // One press: for every ace on this cup's team in turn, Find my best deck (app.js runDeck),
+    // then Find Parent 1, each saved as if you'd pressed them. Stops if you switch cups or ace.
+    let cupRun = null;   // { cup, list: [tid], i, stage, log: [{ tid, deck, parents, why }], done }
+    async function planWholeCup() {
+      const c = st(), cupId = c.cup, list = aces(c).filter((a) => trainee(a.tid)).map((a) => a.tid);
+      if (!list.length || !ctx.runDeck || cupRun && !cupRun.done) return;
+      cupRun = { cup: cupId, list, i: 0, stage: "", log: [] };
+      for (let i = 0; i < list.length; i++) {
+        const tid = list[i], now = st();
+        if (now.cup !== cupId) { cupRun.stopped = "you switched to another cup"; break; }
+        now.sel[cupId] = tid; ctx.save(); ctx.sync();
+        cupRun.i = i; cupRun.stage = "her best deck"; ctx.rerender();
+        const deck = await ctx.runDeck();
+        const row = { tid, deck, parents: false };
+        cupRun.log.push(row);
+        if (!deck) { row.why = "the deck search stopped (a setting changed, or another search was running)"; continue; }
+        if (st().cup !== cupId || st().sel[cupId] !== tid) { cupRun.stopped = "you picked another ace"; break; }
+        cupRun.stage = "Find Parent 1"; ctx.rerender();
+        await findParents();
+        const a = current(st());
+        row.parents = !!(a && found.get(keyOf(st(), a)) && found.get(keyOf(st(), a)).p1);
+        if (!row.parents) row.why = "no Parent 1 found (import your veterans, or tick more umas)";
+      }
+      cupRun.done = true; cupRun.stage = "";
+      ctx.save(); ctx.rerender();
+      ctx.flash(`Planned ${cupRun.log.filter((x) => x.deck && x.parents).length} of ${list.length} aces for ${cup(st()).name}.`);
+    }
+    // The cup at a glance: each ace's deck, Parent 1 and what to do next, with Start her career.
+    function cupSummaryHTML(c) {
+      const list = aces(c).filter((a) => trainee(a.tid));
+      if (!list.length) return "";
+      const running = cupRun && !cupRun.done && cupRun.cup === c.cup;
+      const rows = list.map((a) => {
+        const d = deckOf(c, a), r = found.get(keyOf(c, a)), p1 = r && r.p1, fresh = p1 && p1.kind === "fresh" && !r.trained;
+        const deck = d.cards && d.cards.length ? `<span class="pill good">deck</span> <span class="mini">${d.cards.length} cards</span>` : `<span class="pill warn">no deck yet</span>`;
+        const parent = !p1 ? `<span class="pill warn">not found</span>` : fresh ? `Train <b>${esc(tName(p1.t))}</b> <span class="mini">(your veteran + a borrowed grandparent)</span>` : `Your <b>${esc(vetName(p1.v))}</b>`;
+        const now = running && cupRun.list[cupRun.i] === a.tid ? ` <span class="mini" role="status">· ${esc(cupRun.stage)}…</span>` : "";
+        const go = p1 && d.cards && d.cards.length && ctx.startCareer ? `<button type="button" class="btn ghost small" data-cmp-start-ace="${a.tid}">Start her career</button>` : "";
+        return `<tr><td><button type="button" class="linkish" data-cmp-sel="${a.tid}">${esc(tName(trainee(a.tid)))}</button><div class="mini">${STYLE_LABEL[styleOf(a)]}</div>${now}</td><td>${deck}</td><td>${parent}</td><td><button type="button" class="linkish" data-cmp-sel-goto="${a.tid}">Her parents →</button> ${go}</td></tr>`;
+      }).join("");
+      const prog = running ? `<span class="progress"><i style="width:${Math.round(((cupRun.i + (cupRun.stage === "Find Parent 1" ? 0.6 : 0.1)) / cupRun.list.length) * 100)}%"></i></span><span class="mini">Ace ${cupRun.i + 1} of ${cupRun.list.length} · ${esc(cupRun.stage)}</span>` : "";
+      const last = cupRun && cupRun.done && cupRun.cup === c.cup ? cupRun.log.filter((x) => x.why).map((x) => `${esc(tName(trainee(x.tid)))}: ${esc(x.why)}`).join(" · ") : "";
+      return `<section class="panel cmp-cup-plan"><div class="row-wrap"><h3>This cup's plan</h3><button type="button" class="btn" id="cmpPlanCup"${running ? " disabled" : ""}>${running ? "Planning…" : "Plan the whole cup"}</button>${prog}</div>
+        <div class="table-wrap"><table class="plan"><thead><tr><th>Ace</th><th>Deck</th><th>Parent 1</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
+        ${last ? `<p class="mini warn">${last}${cupRun.stopped ? ` · stopped: ${esc(cupRun.stopped)}` : ""}</p>` : cupRun && cupRun.stopped && cupRun.cup === c.cup ? `<p class="mini warn">Stopped: ${esc(cupRun.stopped)}.</p>` : ""}
+        <p class="mini">One press finds each ace's best deck, then her Parent 1 (least training by default: your veteran unless a new parent is ${Math.round(NEW_MARGIN * 100)}%+ better), one ace after another; it takes a few minutes per ace. Leave this page open; you can read other pages meanwhile, but don't change the cup or the ace until it's done. Results are saved per ace.</p></section>`;
+    }
+
     // Best first, among families that can reach the affinity minimum (all, when none can).
     // The 250 affinity minimum is a warning, not a filter: the best for the ace comes first even
     // when her family falls short, and the plan says by how much.
@@ -220,10 +276,10 @@
       const rentalFirst = firstRental ? { r: firstRental, from: inTable ? "table" : "pasted", of: pasted.length } : null;
       const vets = CP.rankVets(x, vetsAll, firstRental);
       // The new parent you planned, trained and imported: she's Parent 1 now, with her real sparks.
-      const made = prefs.setup === "B" ? CP.trainedParent(prefs.plan, vetsAll) : null;
+      const made = prefs.setup !== "A" ? CP.trainedParent(prefs.plan, vetsAll) : null;
       const trained = made && prefs.useTrained !== false ? CP.rankVets(x, [made])[0] || null : null;
       let fresh = [];
-      if (prefs.setup === "B" && !trained) {
+      if (prefs.setup !== "A" && !trained) {
         await stage(`${who}: the best new Parent 1 from My umas…`, 0.4);
         const pdeck = ctx.deck(p, style, null, PLAN_RACES,{parentTargets:x.rel.targets});
         // The grandparent you borrowed (entered under the grandparent search), per new parent.
@@ -255,7 +311,9 @@
         else if (selected.manual || selected.green || selected.blue[1] || selected.pink[1] || selected.white.length) chosenVet = CP.rankVets(x, [{ id: "manual", cid: selected.cid, tid: selected.tid, self: selected, parents: [family.g11, family.g12] }], firstRental)[0] || chosenVet;
       }
       if (trained) chosenVet = firstRental ? CP.rankVets(x, [made], firstRental)[0] || trained : trained;
-      const useFresh = prefs.setup === "B" && !trained && !!chosenFresh;
+      // Least training: a new parent only when she'd beat your best veteran by NEW_MARGIN (or
+      // when no veteran can be Parent 1).
+      const useFresh = prefs.setup !== "A" && !trained && !!chosenFresh && (prefs.setup === "B" || !chosenVet || chosenFresh.value > chosenVet.value * (1 + NEW_MARGIN));
       if (useFresh && chosenFresh.vetOptions) chosenFresh.vetOptions.forEach((y) => { y.aff = CP.outlook(x, y.f, vetsAll); });
       let train = null;
       if (useFresh) {
@@ -274,7 +332,8 @@
       // Your own pick (the family table) when your best veteran beats her by 3% or more.
       const bestVet = vets[0] || null, userPick = !!(selected && selected.cid && !selected.planned);
       const beaten = !useFresh && !trained && userPick && p1 && p1.kind === "vet" && bestVet && bestVet !== p1 && bestVet.v.id !== p1.v.id && bestVet.value > p1.value * 1.03 + 1e-9 ? { best: bestVet, by: bestVet.value - p1.value } : null;
-      return { a, style, t, x, gaps: x.gaps, setup: prefs.setup, rentalFirst, vets: vets.slice(0, 6), prio: prioOf(d, p), fresh: fresh.slice(0, 6), allVets: vets.slice(0, 8), vetsHidden: vets.hidden || [], beaten, useFresh, train, p1, trained: !!trained, made, userChoice: !!(selected && selected.cid && !selected.planned) };
+      const kept = prefs.setup === "L" && !useFresh && !trained && chosenFresh && chosenVet ? { t: chosenFresh.t, by: chosenFresh.value / Math.max(1e-9, chosenVet.value) - 1 } : null;
+      return { a, style, t, x, gaps: x.gaps, setup: prefs.setup, kept, rentalFirst, vets: vets.slice(0, 6), prio: prioOf(d, p), fresh: fresh.slice(0, 6), allVets: vets.slice(0, 8), vetsHidden: vets.hidden || [], beaten, useFresh, train, p1, trained: !!trained, made, userChoice: !!(selected && selected.cid && !selected.planned) };
     }
 
     // Her part of the plan, for the new parent f0 and a deck: in the order it depends on, her
@@ -769,14 +828,15 @@
       if (r && r.allVets) lastVets = r.allVets;
       const prefs = freshOf(d), v = view(c, a), has = d.cards && d.cards.length;
       const stale = r && ((v && r.sig !== v.sig) || r.inputs !== inputsKey(c));
-      const setup = `<div class="row-wrap"><label class="field"><span>Parent 1</span><select data-cmp-setup><option value="B"${prefs.setup === "B" ? " selected" : ""}>Train a new one: my veteran + a borrowed grandparent</option><option value="A"${prefs.setup === "A" ? " selected" : ""}>My veteran is Parent 1</option></select></label>
-        ${prefs.setup === "B" ? `<label class="chip-toggle" title="Only suggest new parents with A or better in the ace's running style. Off: any of your umas, ranked by what she gives the ace."><input type="checkbox" data-cmp-stylematch${prefs.styleMatch ? " checked" : ""}> Only ${STYLE_NAME[styleOf(a)]}s (A or better)</label>` : ""}
+      const setup = `<div class="row-wrap"><label class="field"><span>Parent 1</span><select data-cmp-setup><option value="L"${prefs.setup === "L" ? " selected" : ""}>Least training: my veteran, unless a new one is ${Math.round(NEW_MARGIN * 100)}%+ better</option><option value="B"${prefs.setup === "B" ? " selected" : ""}>Train a new one: my veteran + a borrowed grandparent</option><option value="A"${prefs.setup === "A" ? " selected" : ""}>My veteran is Parent 1</option></select></label>
+        ${prefs.setup !== "A" ? `<label class="chip-toggle" title="Only suggest new parents with A or better in the ace's running style. Off: any of your umas, ranked by what she gives the ace."><input type="checkbox" data-cmp-stylematch${prefs.styleMatch ? " checked" : ""}> Only ${STYLE_NAME[styleOf(a)]}s (A or better)</label>` : ""}
         <button type="button" class="btn" id="cmpParents"${job || !has ? " disabled" : ""}>${r ? "Find again" : "Find Parent 1"}</button>${!has ? `<span class="mini">Build her deck in <button type="button" class="linkish" data-goto-tab="cm">CM &amp; decks</button> first.</span>` : ""}${stale ? `<span class="mini warn">Something changed; find again.</span>` : r && r.at ? `<span class="mini">Found ${esc(when(r.at))} · saved for this ace</span>` : ""}</div>`;
       if (!r) return setup;
       const pick = r.p1;
-      if (!pick) return setup + `<p class="mini">${r.setup === "B" ? "No uma in My umas fits. Tick more in the Trainees tab." : "Import your veterans below."}</p>`;
+      if (!pick) return setup + `<p class="mini">${r.setup !== "A" ? "No uma in My umas fits. Tick more in the Trainees tab." : "Import your veterans below."}</p>`;
       let out;
-      const made = prefs.setup === "B" && !r.trained ? CP.trainedParent(prefs.plan, ctx.veterans().list) : null;
+      const keptNote = r.kept ? `<p class="mini cmp-lab-out"><b>Least training:</b> your veteran is Parent 1, no new parent to train. The best new one (${esc(tName(r.kept.t))}) would add ${r.kept.by > 0 ? Math.round(r.kept.by * 100) + "% more" : "nothing more"}, under ${Math.round(NEW_MARGIN * 100)}%.</p>` : "";
+      const made = prefs.setup !== "A" && !r.trained ? CP.trainedParent(prefs.plan, ctx.veterans().list) : null;
       if (r.trained) {
         const v = pick.v, ps = (v.parents || []).filter(Boolean).map((m) => esc(ctx.charName(m.cid)));
         out = `<p class="ok"><b>✓ Parent 1 is trained:</b> your veteran <b>${esc(vetName(v))}</b>${v.at ? ` (imported, made ${esc(String(v.at).slice(0, 10))})` : ""}${ps.length ? `, her parents ${ps.join(" + ")}` : ""}.</p>
@@ -813,7 +873,7 @@
         const ps = fresh ? x.parents.map(vetName).concat(["a borrowed grandparent"]) : x.v.parents.filter(Boolean).map((m) => ctx.charName(m.cid));
         return `<tr${x.aff.total >= MIN_AFFINITY ? "" : ' class="cmp-cut"'}><td>${fresh ? "Train " : "Veteran: "}<b>${esc(fresh ? tName(x.t) : vetName(x.v))}</b>${ps.length ? `<div class="mini">Parents: ${ps.map(esc).join(" + ")}</div>` : ""}</td><td class="num">${fresh ? "~" : ""}${fmt(x.value)}</td><td class="num">${affText(x)}</td><td><button type="button" class="linkish" data-cmp-p1="${fresh ? "fresh|" + x.t.id : "vet|" + x.v.id}">Use</button></td></tr>`;
       }).join("")}</tbody></table></div><p class="mini">Ranked by what she gives the ace: her expected sparks (whites boosted by copies her parents carry), the G1s she can share, and affinity. Faded: under ${MIN_AFFINITY}.</p></details>`;
-      return setup + out;
+      return setup + keptNote + out;
     }
 
     // "Nov 28, 14:05": when a saved result was found.
@@ -1171,12 +1231,39 @@
           <div class="row-wrap cmp-chips" aria-label="Your team">${aces(c).filter((x) => trainee(x.tid)).map((x) => `<button type="button" class="chip${a && x.tid === a.tid ? " active" : ""}" data-cmp-sel="${x.tid}" aria-pressed="${!!a && x.tid === a.tid}">${esc(tName(trainee(x.tid)))}</button>`).join("")}<button type="button" class="linkish" data-goto-tab="parents">Her parents →</button></div>
         </section>
         <section class="panel">${vetsHTML(r)}</section>
+        ${favouritesHTML(c)}
         ${ctx.generalHTML ? ctx.generalHTML() : ""}
       </div>`;
       body.querySelectorAll("details[data-cmp-open]").forEach((el) => {
         if (opened[el.dataset.cmpOpen] != null) el.open = opened[el.dataset.cmpOpen];
         el.addEventListener("toggle", () => { if (el.isConnected) opened[el.dataset.cmpOpen] = el.open; });
       });
+    }
+
+    // ---------- Characters you like ----------
+    // For each character you starred: her best running style, and whether one of your veterans
+    // already covers it as a general grandparent (uma.guide's general parent skills for it, as in
+    // General grandparents), or a generalist career of her is worth it when you have time.
+    const FAV_COVERED = 1.5; // general-white score (a first-4 skill at 3★ is 1) that covers a style
+    function favouritesHTML(c) {
+      const GP = root.UmaGeneralParents;
+      if (!GP) return "";
+      const favs = (c.favs = c.favs || []).filter((tid) => trainee(tid));
+      const meta = ctx.SB.DATA.skills, family = (id) => (meta[id] ? meta[id][0] : id), vets = ctx.veterans().list;
+      const whites = (f) => f.self.reduce((n, w) => n + GP.WEIGHT[w.tier] * w.stars / 3, 0) + f.line.reduce((n, w) => n + GP.WEIGHT[w.tier] * w.stars / 6, 0);
+      const mine = [...ctx.myUmas()].map(trainee).filter(Boolean).filter((t) => !favs.includes(t.id)).sort((x, y) => x.n.localeCompare(y.n));
+      const rows = favs.map((tid) => {
+        const t = trainee(tid), style = bestStyle(t), st0 = style === "Oonige" ? "Nige" : style;
+        const best = vets.filter((v) => +v.cid !== +t.cid).map((v) => { const f = GP.vetFit(v, st0, family); return { v, f, w: whites(f) }; }).sort((x, y) => y.w - x.w)[0];
+        const covered = best && best.w >= FAV_COVERED;
+        const verdict = covered ? `<span class="pill good">covered</span> by ${esc(vetName(best.v))} <span class="mini">(${best.f.self.length}${best.f.line.length ? "+" + best.f.line.length : ""} general whites)</span>`
+          : `<span class="pill warn">worth one generalist career</span> <span class="mini">${best && best.w > 0 ? `your best: ${esc(vetName(best.v))}, ${best.f.self.length} general white${best.f.self.length === 1 ? "" : "s"}` : "no veteran has this style's general skills yet"}</span>`;
+        return `<tr><td>${esc(tName(t))}</td><td>${esc(STYLE_NAME[style] || style)}</td><td>${verdict}</td><td><button type="button" class="linkish" data-cmp-fav-del="${tid}" aria-label="Remove ${esc(tName(t))}">✕</button></td></tr>`;
+      }).join("");
+      return `<section class="panel"><h3>Characters you like</h3>
+        <div class="row-wrap"><label class="field grow"><span>Add a character</span><select data-cmp-fav-add><option value="">Pick an uma…</option>${mine.map((x) => `<option value="${x.id}">${esc(tName(x))}</option>`).join("")}</select></label></div>
+        ${favs.length ? `<div class="table-wrap"><table class="plan"><thead><tr><th>Character</th><th>Her style</th><th>A generalist parent for her</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : `<p class="mini cmp-lab-out">Star the characters you like: each one shows whether a veteran of yours already covers her running style as a general grandparent, or one generalist career is worth it when you have time.</p>`}
+        <p class="mini">Covered: one of your veterans has a good share of uma.guide's general parent skills for her best style (her own whites, her parents' at half). Otherwise one generalist career is worth it: plan it in General grandparents below.</p></section>`;
     }
 
     // ---------- Tachyon's lab ----------
@@ -1369,7 +1456,7 @@
     function afterImport() {
       const c = st(), a = current(c), d = a && deckOf(c, a), prefs = d && freshOf(d);
       const r = a && found.get(keyOf(c, a));
-      if (prefs && prefs.setup === "B" && prefs.useTrained !== false && d.cards && d.cards.length && !(r && r.trained) && CP.trainedParent(prefs.plan, ctx.veterans().list)) { ctx.gotoParents("p1"); findParents(); }
+      if (prefs && prefs.setup !== "A" && prefs.useTrained !== false && d.cards && d.cards.length && !(r && r.trained) && CP.trainedParent(prefs.plan, ctx.veterans().list)) { ctx.gotoParents("p1"); findParents(); }
       else ctx.rerender();
     }
 
@@ -1428,6 +1515,14 @@
       if ((el = t.closest("[data-cmp-edit]"))) { editAce = editAce === +el.dataset.cmpEdit ? null : +el.dataset.cmpEdit; ctx.rerender(); return true; }
       if ((el = t.closest("[data-cmp-ace-remove]"))) { aces(c).splice(+el.dataset.cmpAceRemove, 1); editAce = null; ctx.save(); ctx.rerender(); return true; }
       if ((el = t.closest("[data-cmp-sel]"))) { c.sel[c.cup] = +el.dataset.cmpSel; ctx.save(); ctx.rerender(); return true; }
+      if (t.closest("#cmpPlanCup")) { planWholeCup(); return true; }
+      if ((el = t.closest("[data-cmp-fav-del]"))) { c.favs = (c.favs || []).filter((x) => +x !== +el.dataset.cmpFavDel); ctx.save(); ctx.rerender(); return true; }
+      if ((el = t.closest("[data-cmp-sel-goto]"))) { c.sel[c.cup] = +el.dataset.cmpSelGoto; ctx.save(); if (ctx.gotoParents) ctx.gotoParents("p1"); else ctx.rerender(); return true; }
+      if ((el = t.closest("[data-cmp-start-ace]"))) {
+        const x = aces(c).find((y) => +y.tid === +el.dataset.cmpStartAce), r = x && found.get(keyOf(c, x)), d = x && deckOf(c, x);
+        if (r && r.p1 && ctx.startCareer) ctx.startCareer({ cup: c.cup, tid: x.tid, style: styleOf(x), cards: cardsNow(d), family: r.p1.f });
+        return true;
+      }
       if (t.closest("[data-cmp-labnote-off]")) { c.labNoteOff = true; ctx.save(); ctx.rerender(); return true; }
       if (t.closest("[data-cmp-start]") && a) {
         const r = found.get(keyOf(c, a)), d = deckOf(c, a);
@@ -1489,6 +1584,7 @@
       }
       if (ds.tmFixed != null) { const x = maker(c).pool[+ds.tmFixed]; if (x) x.fixed = t.checked; ctx.save(); ctx.rerender(); return true; }
       if (t.id === "cmpCup") { c.cup = t.value; editAce = null; ctx.save(); ctx.rerender(); return true; }
+      if (ds.cmpFavAdd != null) { if (t.value) { c.favs = [...new Set((c.favs || []).concat(+t.value))]; ctx.save(); ctx.rerender(); } return true; }
       if (t.id === "cmpLabN") { c.labReports = t.value === "" ? "" : Math.max(0, Math.min(9, Math.round(+t.value) || 0)); ctx.save(); ctx.rerender(); return true; }
       if (t.id === "cmpVetsFile") {
         const file = t.files && t.files[0];
@@ -1540,7 +1636,7 @@
       return false;
     }
 
-    return { teamParts, makerPaneHTML, renderParents, renderVeterans, click, change, st, followDeck, refreshStatus: () => {}, importHTML,
+    return { teamParts, makerPaneHTML, renderParents, renderVeterans, cupSummaryHTML: () => cupSummaryHTML(st()), click, change, st, followDeck, refreshStatus: () => {}, importHTML,
       // Saving and restoring each ace's Find Parent 1 result (results-store.js).
       results: () => [...found.entries()], restore,
       // The uma.moe link builder and its settings list (General grandparents' borrow search).
